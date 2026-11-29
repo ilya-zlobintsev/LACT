@@ -45,8 +45,9 @@ const QUERY_NVAPI_GPU_GET_ALL_CLOCKS: u32 = 0x1bd69f49;
 const REG_OFFSET_BLACKWELL_HOTSPOT_AGGREGATED: u32 = 0xad0aa0;
 
 pub const CLOCK_CLIENT_CLK_VF_POINT_TYPE_PROG: NvU32 = 0;
-const CLOCK_CLK_DOMAIN_TYPE_PROG_A: NvU32 = 0xA;
+const CLOCK_CLK_DOMAIN_TYPE_40_PROG: NvU32 = 0xA;
 const CLOCK_CLK_DOMAIN_TYPE_PROG_F: NvU32 = 0xF;
+const CLOCK_CLK_DELTA_VOLT_RAIL_MSVDD: usize = 1;
 
 pub struct NvApi {
     lib: libloading::Library,
@@ -806,18 +807,8 @@ pub struct ClockClientClkVfPointControlProgV1 {
     pub freq_offset_khz: NvS32,
 }
 
-// Byte offsets inside each ClockClkDomainInfoV4 / ClockClkDomainControlV2 entry:
-// (info min/max MHz i16 pair, control freq offset kHz i32, control rail 1 / MSVDD voltage offset uV i32; rail 0 is NVVDD)
-fn clock_domain_layout(domain_type: NvU32) -> Option<(usize, usize, usize)> {
-    match domain_type {
-        CLOCK_CLK_DOMAIN_TYPE_PROG_A => Some((0x3E, 0x10C, 0x114)),
-        CLOCK_CLK_DOMAIN_TYPE_PROG_F => Some((0x40, 0x114, 0x11C)),
-        _ => None,
-    }
-}
-
 #[repr(C)]
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone)]
 pub struct ClockClkDomainsInfoV4 {
     pub version: NvU32,
     rsvd0: NvU32,
@@ -839,42 +830,72 @@ impl Default for ClockClkDomainsInfoV4 {
 }
 
 #[repr(C)]
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone)]
+struct ClockClkDomainInfo40ProgV4 {
+    rsvd: [NvU8; 0x36],
+    freq_delta_min_mhz: i16,
+    freq_delta_max_mhz: i16,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct ClockClkDomainInfoProgFV4 {
+    rsvd: [NvU8; 0x38],
+    freq_delta_min_mhz: i16,
+    freq_delta_max_mhz: i16,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+union ClockClkDomainInfoDataV4 {
+    v40_prog: ClockClkDomainInfo40ProgV4,
+    prog_f: ClockClkDomainInfoProgFV4,
+    raw: [NvU8; 0x428],
+}
+
+impl Default for ClockClkDomainInfoDataV4 {
+    fn default() -> Self {
+        Self { raw: [0; 0x428] }
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
 pub struct ClockClkDomainInfoV4 {
     pub type_: NvU32,
     pub domain_id: NvU32,
-    data: [NvU8; 0x428],
-}
-
-impl Default for ClockClkDomainInfoV4 {
-    fn default() -> Self {
-        Self {
-            type_: 0,
-            domain_id: 0,
-            data: [0; 0x428],
-        }
-    }
+    data: ClockClkDomainInfoDataV4,
 }
 
 impl ClockClkDomainInfoV4 {
     pub fn freq_offset_range_mhz(&self) -> Option<(i32, i32)> {
-        let offset = clock_domain_layout(self.type_)?.0 - mem::offset_of!(Self, data);
-        Some((
-            i32::from(i16::from_ne_bytes([
-                self.data[offset],
-                self.data[offset + 1],
-            ])),
-            i32::from(i16::from_ne_bytes([
-                self.data[offset + 2],
-                self.data[offset + 3],
-            ])),
-        ))
+        let (min, max) = unsafe {
+            match self.type_ {
+                CLOCK_CLK_DOMAIN_TYPE_40_PROG => (
+                    self.data.v40_prog.freq_delta_min_mhz,
+                    self.data.v40_prog.freq_delta_max_mhz,
+                ),
+                CLOCK_CLK_DOMAIN_TYPE_PROG_F => (
+                    self.data.prog_f.freq_delta_min_mhz,
+                    self.data.prog_f.freq_delta_max_mhz,
+                ),
+                _ => return None,
+            }
+        };
+        Some((i32::from(min), i32::from(max)))
     }
 }
 
-// Control V1 skips domain types 0xA and 0xF (RM 0xB and 0x10), so V2 is required
 #[repr(C)]
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone)]
+struct ClockClkDelta {
+    freq_delta_khz: NvS32,
+    // [0] = NVVDD (core), [1] = MSVDD
+    volt_delta_uv: [NvS32; 4],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
 pub struct ClockClkDomainsControlV2 {
     pub version: NvU32,
     rsvd0: NvU32,
@@ -895,44 +916,90 @@ impl Default for ClockClkDomainsControlV2 {
     }
 }
 
-#[repr(C, align(4))]
-#[derive(Copy, Clone, Debug)]
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct ClockClkDomainControl40Prog {
+    super_rsvd: [NvU8; 8],
+    deltas: ClockClkDelta,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct ClockClkDomainControlProgF {
+    super_rsvd: [NvU8; 16],
+    deltas: ClockClkDelta,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+union ClockClkDomainControlDataV2 {
+    v40_prog: ClockClkDomainControl40Prog,
+    prog_f: ClockClkDomainControlProgF,
+    raw: [NvU8; 512],
+}
+
+impl Default for ClockClkDomainControlDataV2 {
+    fn default() -> Self {
+        Self { raw: [0; 512] }
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
 pub struct ClockClkDomainControlV2 {
-    data: [NvU8; 0x304],
+    type_: NvU32,
+    rsvd: [NvU8; 256],
+    data: ClockClkDomainControlDataV2,
 }
 
 impl Default for ClockClkDomainControlV2 {
     fn default() -> Self {
-        Self { data: [0; 0x304] }
+        Self {
+            type_: 0,
+            rsvd: [0; 256],
+            data: ClockClkDomainControlDataV2::default(),
+        }
     }
 }
 
 impl ClockClkDomainControlV2 {
+    fn deltas(&self, domain_type: NvU32) -> Option<&ClockClkDelta> {
+        unsafe {
+            match domain_type {
+                CLOCK_CLK_DOMAIN_TYPE_40_PROG => Some(&self.data.v40_prog.deltas),
+                CLOCK_CLK_DOMAIN_TYPE_PROG_F => Some(&self.data.prog_f.deltas),
+                _ => None,
+            }
+        }
+    }
+
+    fn deltas_mut(&mut self, domain_type: NvU32) -> Option<&mut ClockClkDelta> {
+        unsafe {
+            match domain_type {
+                CLOCK_CLK_DOMAIN_TYPE_40_PROG => Some(&mut self.data.v40_prog.deltas),
+                CLOCK_CLK_DOMAIN_TYPE_PROG_F => Some(&mut self.data.prog_f.deltas),
+                _ => None,
+            }
+        }
+    }
+
     pub fn freq_offset_khz(&self, domain_type: NvU32) -> Option<i32> {
-        let (_, freq_offset, _) = clock_domain_layout(domain_type)?;
-        Some(i32::from_ne_bytes(
-            self.data[freq_offset..freq_offset + 4].try_into().unwrap(),
-        ))
+        Some(self.deltas(domain_type)?.freq_delta_khz)
     }
 
     pub fn set_freq_offset_khz(&mut self, domain_type: NvU32, value: i32) {
-        if let Some((_, freq_offset, _)) = clock_domain_layout(domain_type) {
-            self.data[freq_offset..freq_offset + 4].copy_from_slice(&value.to_ne_bytes());
+        if let Some(deltas) = self.deltas_mut(domain_type) {
+            deltas.freq_delta_khz = value;
         }
     }
 
     pub fn rail1_voltage_offset_uv(&self, domain_type: NvU32) -> Option<i32> {
-        let (_, _, voltage_offset) = clock_domain_layout(domain_type)?;
-        Some(i32::from_ne_bytes(
-            self.data[voltage_offset..voltage_offset + 4]
-                .try_into()
-                .unwrap(),
-        ))
+        Some(self.deltas(domain_type)?.volt_delta_uv[CLOCK_CLK_DELTA_VOLT_RAIL_MSVDD])
     }
 
     pub fn set_rail1_voltage_offset_uv(&mut self, domain_type: NvU32, value: i32) {
-        if let Some((_, _, voltage_offset)) = clock_domain_layout(domain_type) {
-            self.data[voltage_offset..voltage_offset + 4].copy_from_slice(&value.to_ne_bytes());
+        if let Some(deltas) = self.deltas_mut(domain_type) {
+            deltas.volt_delta_uv[CLOCK_CLK_DELTA_VOLT_RAIL_MSVDD] = value;
         }
     }
 }
