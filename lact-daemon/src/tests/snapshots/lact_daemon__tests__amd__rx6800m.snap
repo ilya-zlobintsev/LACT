@@ -61,6 +61,7 @@ expression: device_info
       }
     },
     "vbios_version": "SWBRT80176.001",
+    "vram_size": 12868124672,
     "vulkan_instances": []
   },
   "pci_info": {

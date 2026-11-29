@@ -69,6 +69,7 @@ expression: device_info
       }
     },
     "vbios_version": "113-D4121EXT-CO1",
+    "vram_size": 17163091968,
     "vulkan_instances": []
   },
   "pci_info": {

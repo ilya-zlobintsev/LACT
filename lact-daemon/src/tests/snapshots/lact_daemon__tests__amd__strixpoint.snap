@@ -169,6 +169,7 @@ expression: device_info
       }
     },
     "vbios_version": "113-STRIXEMU-001",
+    "vram_size": 536870912,
     "vulkan_instances": []
   },
   "pci_info": {
