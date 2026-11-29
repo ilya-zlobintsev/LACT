@@ -9,7 +9,6 @@ mod overdrive_dialog;
 mod page_navigation;
 pub(crate) mod pages;
 mod preferences_dialog;
-mod process_monitor;
 mod profiles;
 pub(crate) mod utils;
 
@@ -23,9 +22,11 @@ use crate::{
             InfoDialog, InfoDialogConfirmation, InfoDialogData, InfoDialogId, InfoDialogMsg,
         },
         overdrive_dialog::{OverdriveDialog, OverdriveDialogMsg},
-        pages::displays_page::DisplaysPage,
+        pages::{
+            displays_page::DisplaysPage,
+            process_monitor_page::{ProcessMonitorPage, ProcessMonitorPageMsg},
+        },
         preferences_dialog::{PreferencesDialog, PreferencesDialogMsg},
-        process_monitor::{ProcessMonitorWindow, ProcessMonitorWindowMsg},
         profiles::{
             ProfileSelector, ProfileSelectorMsg,
             profile_rule_window::{ProfileRuleWindowMsg, profile_rule_row::ProfileRuleRowMsg},
@@ -104,7 +105,6 @@ macro_rules! setup_actions {
 pub struct AppModel {
     daemon_client: DaemonClient,
     graphs_window: relm4::Controller<GraphsWindow>,
-    process_monitor_window: relm4::Controller<ProcessMonitorWindow>,
     overdrive_dialog: relm4::Controller<OverdriveDialog>,
     preferences_dialog: relm4::Controller<PreferencesDialog>,
     about_dialog: relm4::Controller<AboutDialog>,
@@ -118,6 +118,7 @@ pub struct AppModel {
     thermals_page: relm4::Controller<ThermalsPage>,
     software_page: relm4::Controller<SoftwarePage>,
     displays_page: relm4::Controller<DisplaysPage>,
+    process_monitor_page: relm4::Controller<ProcessMonitorPage>,
     crash_page: relm4::Controller<CrashPage>,
     page_navigation: relm4::Controller<PageNavigation>,
     service_setup_dialog: Option<AsyncController<ServiceSetupDialog>>,
@@ -153,9 +154,6 @@ impl AsyncComponent for AppModel {
 
     menu! {
         app_menu: {
-            section! {
-                &fl!(I18N, "show-process-monitor") => ProcessMonitorAction,
-            },
             section! {
                 &fl!(I18N, "generate-debug-snapshot") => GenerateDebugSnapshotAction,
                 &fl!(I18N, "dump-vbios") => DumpVBiosAction,
@@ -403,14 +401,14 @@ impl AsyncComponent for AppModel {
         }
 
         let info_page = InformationPage::detach_default();
+        let thermals_page = ThermalsPage::detach_default();
+        let displays_page = DisplaysPage::detach_default();
+        let process_monitor_page = ProcessMonitorPage::detach_default();
 
         let oc_page =
             OcPage::launch(settings_changed.clone()).forward(sender.input_sender(), |msg| msg);
-        let thermals_page = ThermalsPage::detach_default();
 
         let software_page = SoftwarePage::detach((system_info.clone(), daemon_client.embedded));
-
-        let displays_page = DisplaysPage::detach_default();
 
         let ui_sensitive = BoolBinding::new(false);
         let page_navigation = PageNavigation::detach(PageNavigationInit {
@@ -440,6 +438,11 @@ impl AsyncComponent for AppModel {
                     fl!(I18N, "displays-page"),
                     displays_page.widget().clone().upcast(),
                 ),
+                (
+                    PageId::ProcessMonitor,
+                    fl!(I18N, "process-monitor-page"),
+                    process_monitor_page.widget().clone().upcast(),
+                ),
             ],
             parent: root.clone(),
             sensitive: ui_sensitive.clone(),
@@ -458,7 +461,6 @@ impl AsyncComponent for AppModel {
             InfoDialog::launch(root.clone()).forward(sender.input_sender(), |msg| msg);
 
         let graphs_window = GraphsWindow::detach_default();
-        let process_monitor_window = ProcessMonitorWindow::detach_default();
 
         let gpu_selector = GpuSelector::builder()
             .launch((devices, initial_gpu_id.clone()))
@@ -471,7 +473,6 @@ impl AsyncComponent for AppModel {
         // action group and actions are declared at the bottom of the file
         let mut actions = RelmActionGroup::<AppActionGroup>::new();
         setup_actions! {
-            (actions, ProcessMonitorAction, APP_BROKER.send(AppMsg::ShowProcessMonitor)),
             (actions, HistoricalGraphsAction, APP_BROKER.send(AppMsg::ShowGraphsWindow)),
             (actions, GenerateDebugSnapshotAction, APP_BROKER.send(AppMsg::DebugSnapshot)),
             (actions, PreferencesAction, APP_BROKER.send(AppMsg::ShowPreferencesDialog)),
@@ -492,14 +493,12 @@ impl AsyncComponent for AppModel {
         };
         application.set_accelerators_for_action::<PreferencesAction>(&["<Control>comma"]);
         application.set_accelerators_for_action::<HistoricalGraphsAction>(&["<Control>g"]);
-        application.set_accelerators_for_action::<ProcessMonitorAction>(&["<Control>p"]);
         application.set_accelerators_for_action::<QuitAction>(&["<Control>q"]);
         root.insert_action_group(AppActionGroup::NAME, Some(&actions.into_action_group()));
 
         let mut model = AppModel {
             daemon_client,
             graphs_window,
-            process_monitor_window,
             overdrive_dialog,
             preferences_dialog,
             about_dialog,
@@ -510,6 +509,7 @@ impl AsyncComponent for AppModel {
             software_page,
             crash_page,
             displays_page,
+            process_monitor_page,
             page_navigation,
             gpu_selector,
             profile_selector,
@@ -564,8 +564,8 @@ impl AsyncComponent for AppModel {
             shutdown
                 .register(async move {
                     loop {
-                        sleep(Duration::from_millis(PROCESS_POLL_INTERVAL_MS)).await;
                         task_sender.input(AppMsg::FetchProcessList);
+                        sleep(Duration::from_millis(PROCESS_POLL_INTERVAL_MS)).await;
                     }
                 })
                 .drop_on_shutdown()
@@ -832,10 +832,6 @@ impl AppModel {
             AppMsg::ShowGraphsWindow => {
                 self.graphs_window.emit(GraphsWindowMsg::Show);
             }
-            AppMsg::ShowProcessMonitor => {
-                self.process_monitor_window
-                    .emit(ProcessMonitorWindowMsg::Show);
-            }
             AppMsg::DumpVBios => {
                 self.dump_vbios(Self::get_selected_gpu_id()?, root, sender.clone())
                     .await?;
@@ -896,13 +892,14 @@ impl AppModel {
                 sender.input(AppMsg::ReloadData { full: true });
             }
             AppMsg::FetchProcessList => {
-                if self.process_monitor_window.widget().is_visible()
+                if widgets.root_stack.visible_child_name().as_deref()
+                    == Some(PageId::ProcessMonitor.as_str())
                     && let Ok(gpu_id) = Self::get_selected_gpu_id()
                 {
                     match self.daemon_client.get_process_list(&gpu_id).await {
                         Ok(process_list) => {
-                            self.process_monitor_window
-                                .emit(ProcessMonitorWindowMsg::Data(process_list));
+                            self.process_monitor_page
+                                .emit(ProcessMonitorPageMsg::Data(process_list));
                         }
                         Err(err) => {
                             warn!("could not fetch process list: {err:#}");
@@ -1524,7 +1521,6 @@ async fn create_embedded_connection() -> anyhow::Result<DaemonClient> {
 }
 
 new_action_group!(pub AppActionGroup, "app");
-new_stateless_action!(pub ProcessMonitorAction, AppActionGroup, "show-process-monitor");
 new_stateless_action!(pub HistoricalGraphsAction, AppActionGroup, "show-historical-graphs");
 new_stateless_action!(pub GenerateDebugSnapshotAction, AppActionGroup, "generate-debug-snapshot");
 new_stateless_action!(pub DumpVBiosAction, AppActionGroup, "dump-vbios");

@@ -1,73 +1,68 @@
 use std::collections::HashMap;
 
-use crate::app::{APP_BROKER, msg::AppMsg, utils::formatting};
-use adw::prelude::AdwWindowExt;
+use crate::app::{components::page_section::PageSection, utils::formatting};
 use gtk::{
     glib::{
         GString,
         object::{Cast, ObjectExt},
     },
     pango,
-    prelude::{EditableExt, GtkWindowExt, SorterExt, WidgetExt},
+    prelude::{BoxExt as _, EditableExt, OrientableExt, SorterExt, WidgetExt},
 };
 use lact_schema::{ProcessInfo, ProcessList, ProcessType, ProcessUtilizationType};
 use relm4::{
     ComponentParts, ComponentSender, RelmObjectExt, RelmWidgetExt,
     binding::{Binding, StringBinding, U32Binding, U64Binding},
+    css,
     typed_view::{
         OrdFn,
         column::{LabelColumn, RelmColumn, TypedColumnView},
     },
 };
 
-pub struct ProcessMonitorWindow {
+pub struct ProcessMonitorPage {
     processes: TypedColumnView<ProcessRow, gtk::NoSelection>,
 }
 
 #[derive(Debug)]
-pub enum ProcessMonitorWindowMsg {
-    Show,
+pub enum ProcessMonitorPageMsg {
     Data(ProcessList),
     FilterChanged(GString),
 }
 
 #[relm4::component(pub)]
-impl relm4::Component for ProcessMonitorWindow {
+impl relm4::Component for ProcessMonitorPage {
     type Init = ();
-    type Input = ProcessMonitorWindowMsg;
+    type Input = ProcessMonitorPageMsg;
     type Output = ();
     type CommandOutput = ();
 
     view! {
-        adw::Window {
-            set_title: Some("Process Monitor"),
-            set_default_height: 600,
-            set_default_width: 900,
-            set_hide_on_close: true,
+        gtk::Box {
+            set_orientation: gtk::Orientation::Vertical,
+            set_spacing: 15,
+            set_margin_all: 15,
+            set_margin_top: 20,
+            add_css_class: "process-monitor-page",
 
-            #[wrap(Some)]
-            set_content = &adw::ToolbarView {
-                add_top_bar = &adw::HeaderBar {},
-
-                #[name = "search_entry"]
-                add_top_bar = &gtk::SearchEntry {
-                    set_margin_all: 10,
-                    set_margin_top: 0,
+            PageSection {
+                append_child: search_entry = &gtk::SearchEntry {
+                    set_margin_all: 5,
 
                     connect_search_changed[sender] => move |entry| {
-                        sender.input(ProcessMonitorWindowMsg::FilterChanged(entry.text()));
-                    },
-
-                    connect_stop_search[root] => move |_| {
-                        root.close();
+                        sender.input(ProcessMonitorPageMsg::FilterChanged(entry.text()));
                     },
                 },
 
-                #[wrap(Some)]
-                set_content = &gtk::ScrolledWindow {
+                append_child = &gtk::ScrolledWindow {
                     set_hscrollbar_policy: gtk::PolicyType::Automatic,
                     set_vscrollbar_policy: gtk::PolicyType::Automatic,
+                    set_overflow: gtk::Overflow::Hidden,
+
                     set_vexpand: true,
+                    set_margin_all: 5,
+                    set_margin_top: 0,
+                    add_css_class: css::CARD,
 
                     model.processes.view.clone() {
                         set_show_column_separators: true,
@@ -75,7 +70,7 @@ impl relm4::Component for ProcessMonitorWindow {
                         set_reorderable: false,
                     }
                 },
-            },
+            }
         }
     }
 
@@ -118,13 +113,9 @@ impl relm4::Component for ProcessMonitorWindow {
         ComponentParts { widgets, model }
     }
 
-    fn update(&mut self, msg: Self::Input, _sender: ComponentSender<Self>, root: &Self::Root) {
+    fn update(&mut self, msg: Self::Input, _sender: ComponentSender<Self>, _root: &Self::Root) {
         match msg {
-            ProcessMonitorWindowMsg::Show => {
-                root.present();
-                APP_BROKER.send(AppMsg::FetchProcessList);
-            }
-            ProcessMonitorWindowMsg::Data(mut process_list) => {
+            ProcessMonitorPageMsg::Data(mut process_list) => {
                 for column in self.processes.view.columns().into_iter() {
                     let column: gtk::ColumnViewColumn = column.unwrap().downcast().unwrap();
                     if let Some(title) = column.title() {
@@ -170,7 +161,7 @@ impl relm4::Component for ProcessMonitorWindow {
                     sorter.changed(gtk::SorterChange::Different);
                 }
             }
-            ProcessMonitorWindowMsg::FilterChanged(filter) => {
+            ProcessMonitorPageMsg::FilterChanged(filter) => {
                 self.processes.set_filter_status(0, false);
                 if !filter.is_empty() {
                     self.processes.set_filter_status(0, true);
