@@ -46,7 +46,7 @@ const REG_OFFSET_BLACKWELL_HOTSPOT_AGGREGATED: u32 = 0xad0aa0;
 
 pub const CLOCK_CLIENT_CLK_VF_POINT_TYPE_PROG: NvU32 = 0;
 const CLOCK_CLK_DOMAIN_TYPE_40_PROG: NvU32 = 0xA;
-const CLOCK_CLK_DOMAIN_TYPE_PROG_F: NvU32 = 0xF;
+const CLOCK_CLK_DOMAIN_TYPE_50_PROG_PHYSICAL: NvU32 = 0xF;
 const CLOCK_CLK_DELTA_VOLT_RAIL_MSVDD: usize = 1;
 
 pub struct NvApi {
@@ -839,7 +839,7 @@ struct ClockClkDomainInfo40ProgV4 {
 
 #[repr(C)]
 #[derive(Copy, Clone)]
-struct ClockClkDomainInfoProgFV4 {
+struct ClockClkDomainInfo50ProgPhysicalV4 {
     rsvd: [NvU8; 0x38],
     freq_delta_min_mhz: i16,
     freq_delta_max_mhz: i16,
@@ -849,7 +849,7 @@ struct ClockClkDomainInfoProgFV4 {
 #[derive(Copy, Clone)]
 union ClockClkDomainInfoDataV4 {
     v40_prog: ClockClkDomainInfo40ProgV4,
-    prog_f: ClockClkDomainInfoProgFV4,
+    v50_prog_physical: ClockClkDomainInfo50ProgPhysicalV4,
     raw: [NvU8; 0x428],
 }
 
@@ -875,9 +875,9 @@ impl ClockClkDomainInfoV4 {
                     self.data.v40_prog.freq_delta_min_mhz,
                     self.data.v40_prog.freq_delta_max_mhz,
                 ),
-                CLOCK_CLK_DOMAIN_TYPE_PROG_F => (
-                    self.data.prog_f.freq_delta_min_mhz,
-                    self.data.prog_f.freq_delta_max_mhz,
+                CLOCK_CLK_DOMAIN_TYPE_50_PROG_PHYSICAL => (
+                    self.data.v50_prog_physical.freq_delta_min_mhz,
+                    self.data.v50_prog_physical.freq_delta_max_mhz,
                 ),
                 _ => return None,
             }
@@ -925,7 +925,7 @@ struct ClockClkDomainControl40Prog {
 
 #[repr(C)]
 #[derive(Copy, Clone)]
-struct ClockClkDomainControlProgF {
+struct ClockClkDomainControl50ProgPhysical {
     super_rsvd: [NvU8; 16],
     deltas: ClockClkDelta,
 }
@@ -934,7 +934,7 @@ struct ClockClkDomainControlProgF {
 #[derive(Copy, Clone)]
 union ClockClkDomainControlDataV2 {
     v40_prog: ClockClkDomainControl40Prog,
-    prog_f: ClockClkDomainControlProgF,
+    v50_prog_physical: ClockClkDomainControl50ProgPhysical,
     raw: [NvU8; 512],
 }
 
@@ -967,7 +967,7 @@ impl ClockClkDomainControlV2 {
         unsafe {
             match domain_type {
                 CLOCK_CLK_DOMAIN_TYPE_40_PROG => Some(&self.data.v40_prog.deltas),
-                CLOCK_CLK_DOMAIN_TYPE_PROG_F => Some(&self.data.prog_f.deltas),
+                CLOCK_CLK_DOMAIN_TYPE_50_PROG_PHYSICAL => Some(&self.data.v50_prog_physical.deltas),
                 _ => None,
             }
         }
@@ -977,7 +977,9 @@ impl ClockClkDomainControlV2 {
         unsafe {
             match domain_type {
                 CLOCK_CLK_DOMAIN_TYPE_40_PROG => Some(&mut self.data.v40_prog.deltas),
-                CLOCK_CLK_DOMAIN_TYPE_PROG_F => Some(&mut self.data.prog_f.deltas),
+                CLOCK_CLK_DOMAIN_TYPE_50_PROG_PHYSICAL => {
+                    Some(&mut self.data.v50_prog_physical.deltas)
+                }
                 _ => None,
             }
         }
