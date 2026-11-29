@@ -2,18 +2,21 @@ use crate::system::IS_FLATBOX;
 use anyhow::Context;
 use lact_schema::ProfileProcessMap;
 use libcopes::{PEvent, PID};
-use nix::unistd::{Uid, User};
+use nix::{
+    sys::signal::{Signal, killpg},
+    unistd::{Pid, Uid, User},
+};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
     collections::BTreeMap, ffi::OsString, fs, os::unix::fs::MetadataExt, path::PathBuf,
-    process::Stdio, rc::Rc,
+    process::Stdio,
 };
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     process::Command,
-    select,
-    sync::{Notify, mpsc},
+    sync::mpsc,
+    task::JoinHandle,
 };
 use tracing::{debug, error, info, warn};
 
@@ -134,11 +137,11 @@ impl GameModeConnector {
         Ok(pids)
     }
 
-    pub fn receieve_events(
-        &self,
-        stop_notify: &Rc<Notify>,
-    ) -> anyhow::Result<mpsc::Receiver<PEvent>> {
+    pub fn receieve_events(&self) -> anyhow::Result<GamemodeReceiverHandle> {
         let (tx, rx) = mpsc::channel(100);
+
+        let mut handles = Vec::with_capacity(self.args_sets.len());
+        let mut pid_groups = Vec::with_capacity(self.args_sets.len());
 
         for (uid, base_args) in &self.args_sets {
             let mut child = Command::new(&self.program_name)
@@ -147,71 +150,100 @@ impl GameModeConnector {
                 .arg("--match")
                 .arg(format!("sender={INTERFACE_NAME},type=signal"))
                 .stdout(Stdio::piped())
-                .kill_on_drop(true)
+                .process_group(0)
                 .spawn()?;
+
+            if let Some(pid) = child.id() {
+                pid_groups.push(Pid::from_raw(pid.cast_signed()));
+            }
 
             let stdout = child.stdout.take().context("No child stdout")?;
             let reader = BufReader::new(stdout);
             let mut lines = reader.lines();
 
-            let stop_notify = stop_notify.clone();
             let tx = tx.clone();
             let uid = *uid;
 
-            tokio::task::spawn_local(async move {
+            let handle = tokio::task::spawn_local(async move {
                 debug!("gamemode watcher listening for user {uid}");
                 loop {
-                    select! {
-                        result = lines.next_line() => {
-                            match result {
-                                Ok(Some(line)) => match serde_json::from_str::<SignalMessage>(&line) {
-                                    Ok(msg) => match msg.member.as_str() {
-                                        "GameRegistered" => {
-                                            if let Some(pid) = msg.extract_pid() {
-                                                if tx.send(PEvent::Exec(pid.into())).await.is_err() {
-                                                    break;
-                                                }
-                                            } else {
-                                                warn!("could not parse gamemode payload: {line}");
-                                            }
+                    match lines.next_line().await {
+                        Ok(Some(line)) => match serde_json::from_str::<SignalMessage>(&line) {
+                            Ok(msg) => match msg.member.as_str() {
+                                "GameRegistered" => {
+                                    if let Some(pid) = msg.extract_pid() {
+                                        if tx.send(PEvent::Exec(pid.into())).await.is_err() {
+                                            break;
                                         }
-                                        "GameUnregistered" => {
-                                            if let Some(pid) = msg.extract_pid() {
-                                                if tx.send(PEvent::Exit(pid.into())).await.is_err() {
-                                                    break;
-                                                }
-                                            } else {
-                                                warn!("could not parse gamemode payload: {line}");
-                                            }
-                                        }
-                                        _ => (),
-                                    },
-                                    Err(err) => warn!("could not parse gamemode signal: {err}: {line}"),
-                                },
-                                Ok(None) => {
-                                    warn!("gamemode watcher process exited unexpectedly");
-                                    break;
-                                },
-                                Err(err) => {
-                                    error!("gamemode watcher error: {err}");
-                                    break;
+                                    } else {
+                                        warn!("could not parse gamemode payload: {line}");
+                                    }
                                 }
-                            }
+                                "GameUnregistered" => {
+                                    if let Some(pid) = msg.extract_pid() {
+                                        if tx.send(PEvent::Exit(pid.into())).await.is_err() {
+                                            break;
+                                        }
+                                    } else {
+                                        warn!("could not parse gamemode payload: {line}");
+                                    }
+                                }
+                                _ => (),
+                            },
+                            Err(err) => warn!("could not parse gamemode signal: {err}: {line}"),
                         },
-                        () = stop_notify.notified() => {
+                        Ok(None) => {
+                            warn!("gamemode watcher process exited unexpectedly");
+                            break;
+                        }
+                        Err(err) => {
+                            error!("gamemode watcher error: {err}");
                             break;
                         }
                     }
                 }
-
-                debug!("gamemode watcher task for user {uid} exiting");
-                if let Err(err) = child.start_kill() {
-                    error!("could not kill gamemode watcher child for user {uid}: {err}");
-                }
             });
+            handles.push(handle);
         }
 
-        Ok(rx)
+        Ok(GamemodeReceiverHandle {
+            rx,
+            handles,
+            pid_groups,
+        })
+    }
+}
+
+pub struct GamemodeReceiverHandle {
+    rx: mpsc::Receiver<PEvent>,
+    handles: Vec<JoinHandle<()>>,
+    pid_groups: Vec<Pid>,
+}
+
+impl GamemodeReceiverHandle {
+    pub async fn recv(&mut self) -> Option<PEvent> {
+        self.rx.recv().await
+    }
+}
+
+impl Drop for GamemodeReceiverHandle {
+    fn drop(&mut self) {
+        for handle in self.handles.drain(..) {
+            handle.abort();
+        }
+
+        for pid in &self.pid_groups {
+            debug!("killing gamemode watcher task {pid}");
+
+            match killpg(*pid, Signal::SIGKILL) {
+                Ok(()) => {
+                    info!("gamemode watcher {pid} exited");
+                }
+                Err(err) => {
+                    error!("could not kill gamemode watcher child {pid}: {err}");
+                }
+            }
+        }
     }
 }
 

@@ -56,13 +56,15 @@ use tokio::{
     select,
     sync::{RwLock, RwLockReadGuard, mpsc, oneshot},
     task::JoinHandle,
-    time::sleep,
+    time::{sleep, timeout},
 };
 use tracing::{debug, error, info, trace, warn};
 use zbus_polkit::policykit1;
 
 const CONTROLLERS_LOAD_RETRY_ATTEMPTS: u8 = 5;
 const CONTROLLERS_LOAD_RETRY_INTERVAL: u64 = 3;
+
+const PROFILE_WATCHER_EXIT_TIMEOUT: Duration = Duration::from_secs(1);
 
 const SNAPSHOT_GLOBAL_PATHS: &[&str] = &[
     "/sys/module/amdgpu/parameters",
@@ -1289,6 +1291,10 @@ impl<'a> Handler {
     }
 
     pub async fn cleanup(&self) {
+        if let Err(err) = timeout(PROFILE_WATCHER_EXIT_TIMEOUT, self.stop_profile_watcher()).await {
+            error!("profile watcher cleanup timed out after {err}");
+        }
+
         let disable_clocks_cleanup = self.config.read().await.daemon.disable_clocks_cleanup;
 
         let controllers = self.gpu_controllers.read().await;
