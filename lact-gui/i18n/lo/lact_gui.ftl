@@ -247,3 +247,4 @@ amd-oc-status =
         [false] Disabled
        *[other] Unknown
     }</b>
+pcie-speed = ຄວາມໄວການເຊື່ອມຕໍ່ PCIe

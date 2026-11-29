@@ -309,3 +309,4 @@ display-physical-size = Rozmiar fizyczny
 display-connection = Połączenie
 display-manufacture-date = Data produkcji
 displays-missing = Nie wykryto żadnych monitorów
+pcie-speed = Prędkość łącza PCIe

@@ -50,6 +50,7 @@ nvidia-cache-desc = {$size} L{$level}
 cache-data = Data
 cache-instruction = Data
 cache-cpu = CPU
+pcie-speed = PCIe Link Speed
 
 monitoring-section = Monitoring
 thresholds-section = Thresholds &amp; Limits

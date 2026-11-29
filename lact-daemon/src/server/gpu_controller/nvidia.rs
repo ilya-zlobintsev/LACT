@@ -748,6 +748,19 @@ fn apply_power_cap(device: &mut Device<'_>, power_cap: Option<f64>) -> anyhow::R
     Ok(())
 }
 
+fn active_pcie_link_speed(device: &Device<'_>) -> Option<String> {
+    device
+        .pcie_link_speed()
+        .map(|v| {
+            let mut output = format!("{} GT/s", v / 1000);
+            if let Ok(link_gen) = device.current_pcie_link_gen() {
+                let _ = write!(output, " Gen {link_gen}");
+            }
+            output
+        })
+        .ok()
+}
+
 impl GpuController for NvidiaGpuController {
     fn controller_type(&self) -> &'static str {
         "nvidia"
@@ -797,16 +810,7 @@ impl GpuController for NvidiaGpuController {
                     .ok(),
                 link_info: LinkInfo {
                     current_width: device.current_pcie_link_width().map(|v| v.to_string()).ok(),
-                    current_speed: device
-                        .pcie_link_speed()
-                        .map(|v| {
-                            let mut output = format!("{} GT/s", v / 1000);
-                            if let Ok(link_gen) = device.current_pcie_link_gen() {
-                                let _ = write!(output, " Gen {link_gen}");
-                            }
-                            output
-                        })
-                        .ok(),
+                    current_speed: active_pcie_link_speed(&device),
                     max_width: device.max_pcie_link_width().map(|v| v.to_string()).ok(),
                     max_speed: device
                         .max_pcie_link_speed()
@@ -862,6 +866,7 @@ impl GpuController for NvidiaGpuController {
                     intel: IntelDrmInfo::default(),
                     ..Default::default()
                 }),
+                vram_size: device.memory_info().ok().map(|info| info.total),
                 flags: vec![
                     DeviceFlag::ConfigurableFanControl,
                     DeviceFlag::AutoFanThreshold,
@@ -1118,6 +1123,7 @@ impl GpuController for NvidiaGpuController {
                 memory: Some(active_pstate),
                 pcie: None,
             }),
+            active_pcie_link_speed: active_pcie_link_speed(&device),
         }
     }
 

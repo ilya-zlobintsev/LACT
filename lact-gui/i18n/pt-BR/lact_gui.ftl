@@ -238,3 +238,4 @@ theme-auto = Automático
 voltage = Voltagem
 display-model = Modelo
 display-manufacturer = Fabricante
+pcie-speed = Velocidade do link de PCIe

@@ -319,3 +319,4 @@ enable-vf-curve = Включить редактирование кривой н�
 vf-curve-editing-disabled = Редактирование кривой напряжения-частоты отключено на странице разгона
 service-setup-title = Настройка службы
 setup-error = Ошибка настройки: { $error }
+pcie-speed = Скорость соединения PCIe

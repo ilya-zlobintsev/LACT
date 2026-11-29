@@ -309,3 +309,4 @@ service-autostart-disable = 자동 시작도 비활성화
 default-button = 기본값
 service-setup-title = 서비스 설정
 setup-error = 설정 오류: { $error }
+pcie-speed = PCIe 링크 속도

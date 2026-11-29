@@ -310,3 +310,4 @@ color-scheme-dark = Koyu
 # Crash page
 crash-page-title = Uygulama Çöktü
 exit = Çık
+pcie-speed = PCIe Bağlantı Hızı

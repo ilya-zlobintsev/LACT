@@ -12,7 +12,6 @@ l2-cache = L2 Кеш
 l3-cache = L3 Кеш
 rebar = Регульований BAR
 cpu-vram = Відеопам'ять, доступна для процесора
-pcie-speed = Швидкість з'єднання PCIe
 isa = Настанови
 enabled = Увімкнено
 disabled = Вимкнено

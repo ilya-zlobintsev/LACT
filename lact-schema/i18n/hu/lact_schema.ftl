@@ -18,6 +18,5 @@ l2-cache = L2 gyorsítótár
 l3-cache = L3 gyorsítótár
 rebar = Méretezhető BAR (ReBAR)
 cpu-vram = CPU által elérhető VRAM
-pcie-speed = PCIe csatoló sebessége
 enabled = Bekapcsolva
 disabled = Kikapcsolva
