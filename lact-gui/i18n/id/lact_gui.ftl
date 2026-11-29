@@ -317,3 +317,4 @@ pstate-clock-offset = Offset Clock P-State { $pstate }
 pstate-clock = Clock P-State { $pstate }
 pstate-clock-voltage = Tegangan P-State { $pstate }
 pstate = Status Daya
+pcie-speed = Kecepatan Tautan PCIe

@@ -306,3 +306,4 @@ pstate = État de puissance
 service-setup-title = Configuration du service
 setup-error = Erreur de configuration : { $error }
 uma-carveout = Partition de mémoire UMA
+pcie-speed = Vitesse de liaison PCIe

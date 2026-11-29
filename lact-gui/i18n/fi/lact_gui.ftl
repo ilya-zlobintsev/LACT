@@ -317,3 +317,4 @@ uma-carveout = UMA-eriyttämisen koko
 uma-carveout-caption = Varatun VRAM-muistin määrä. Vaatii uudelleenkäynnistyksen, jotta muutos tulee voimaan.
 pstate = Virtatila
 mv = mV
+pcie-speed = PCIe-linkin nopeus

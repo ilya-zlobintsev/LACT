@@ -317,3 +317,4 @@ nvidia-pstate-offsets = Przesunięcia NVIDIA per-P-state
 nvidia-pstate-offsets-description = Pokaż przesunięcia stanów non-P0. Domyślnie wyłączone z powodów braków urządzeń lub odpowiednich wersji sterowników.
 uma-carveout = Rozmiar UMA Carveout
 uma-carveout-caption = Ilość pamięci zarezerwowana jako dedykowany VRAM. Wymaga ponownego uruchomienia, aby zmiany zaczęły obowiązywać.
+pcie-speed = Prędkość łącza PCIe

@@ -106,7 +106,7 @@ amd-oc-description =
         [rpm-ostree] Diese Option aktviert/deaktiviert die AMD Overdrive Unterstützung durch setzen von Boot-Flags mittels  <b>rpm-ostree</b>.
         [unsupported]
             Das System unterstützt die automatische Overdrive Funktion aktuell nicht.
-            Sie können versuchen, Overclocking manuell in LACT zu aktivieren, aber dies könnte eine manuelle Neuerstellung des initramfs erfordern, um aktiv zu werden. 
+            Sie können versuchen, Overclocking manuell in LACT zu aktivieren, aber dies könnte eine manuelle Neuerstellung des initramfs erfordern, um aktiv zu werden.
             Falls dies nicht funktioniert, kann als Rückfalllösung der Bootparameter <b>amdgpu.ppfeaturemask=0xffffffff</b> im Bootloader hinzugefügt werden.
        *[other] Diese Option aktiviert/deaktiviert die AMD Overdrive Unterstützung, in dem die Datei  <b>{ $path }</b> erstellt und das initramfs aktualisiert wird.
     }
@@ -317,3 +317,4 @@ nvidia-pstate-offsets = NVIDIA pro-P-Status Offsets
 pstate = Energiezustand
 uma-carveout = UMA Ausschnittgröße
 uma-carveout-caption = Menge des für dediziertes VRAM reservierten Speichers. Benötigt Neustart um aktiv zu werden.
+pcie-speed = PCIe Schnittstellengeschwindigkeit

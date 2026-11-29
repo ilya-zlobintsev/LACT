@@ -231,3 +231,4 @@ preferences = Beállítások
 ui = Felület
 daemon = Démon
 about = Névjegy
+pcie-speed = PCIe csatoló sebessége

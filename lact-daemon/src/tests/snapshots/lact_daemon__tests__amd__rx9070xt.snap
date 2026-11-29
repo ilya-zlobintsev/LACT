@@ -1433,6 +1433,7 @@ expression: device_info
     ]
   },
   "stats": {
+    "active_pcie_link_speed": "32.0 GT/s PCIe",
     "active_power_states": {
       "core": "Sleep",
       "memory": {

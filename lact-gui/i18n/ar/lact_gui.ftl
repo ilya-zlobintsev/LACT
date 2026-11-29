@@ -283,3 +283,4 @@ reset-now-button = صفّر الآن
 default-button = الافتراضي
 service-setup-title = إعداد الخدمة
 setup-error = خطأ الإعداد: { $error }
+pcie-speed = سرعة رابط PCIe

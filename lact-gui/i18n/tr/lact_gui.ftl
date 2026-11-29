@@ -310,3 +310,4 @@ min-clock = Minimum saat hızı
 pstate-clock-offset = P-State { $pstate } Saat Hızı Ofseti
 pstate-clock = P-State { $pstate } Saat Hızı
 pstate-clock-voltage = P-State { $pstate } Voltaj
+pcie-speed = PCIe Bağlantı Hızı

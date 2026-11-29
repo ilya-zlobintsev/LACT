@@ -215,3 +215,4 @@ no-sensors-found = Nenhum sensor encontrado
 no-fan-detected = Ventoinha não detectada
 language = Idioma
 language-system-default = Padrão do sistema
+pcie-speed = Velocidade do link de PCIe

@@ -207,8 +207,8 @@ hw-queues = Cues
 theme = Tema
 vf-curve-editor = Editor de corba VF
 nvidia-vf-curve-warning =
-    L’editor de corba tensió-freqüència depèn de funcionalitats del controlador que no estan documentades. 
-    No hi ha garanties pel que fa al seu comportament, seguretat o disponibilitat. 
+    L’editor de corba tensió-freqüència depèn de funcionalitats del controlador que no estan documentades.
+    No hi ha garanties pel que fa al seu comportament, seguretat o disponibilitat.
     <span weight="heavy" underline="single">Usa-ho sota la teva pròpia responsabilitat</span>.
 voltage = Voltatge
 frequency = Freqüència
@@ -223,3 +223,4 @@ preferences = Preferències
 ui = UI
 language = Llenguatge
 language-system-default = Valor per defecte de sistema
+pcie-speed = Velocitat de l'enllaç PCIe

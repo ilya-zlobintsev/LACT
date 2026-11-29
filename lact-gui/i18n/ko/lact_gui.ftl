@@ -317,3 +317,4 @@ mv = mV
 uma-carveout = UMA 독점 크기
 uma-carveout-caption = 전용 VRAM으로 제공된 메모리 용량. 적용하려면 재시작이 필요합니다.
 enable-locked-clocks = 클럭 잠금
+pcie-speed = PCIe 링크 속도

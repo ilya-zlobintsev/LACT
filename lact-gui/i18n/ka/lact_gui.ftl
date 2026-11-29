@@ -317,3 +317,4 @@ nvidia-pstate-offsets-description = არა-P0-state-ის წანაცვ
 pstate = კვების მდგომარეობა
 uma-carveout = UMA გამოყოფილი მეხსიერების ზომა
 uma-carveout-caption = მეხსიერების რაოდენობა, რომელიც დაცულია, როგორც გამოყოფილი VRAM. ძალაში შესასვლელად გადატვირთვა სჭირდება.
+pcie-speed = PCIe კავშირის სიჩქარე

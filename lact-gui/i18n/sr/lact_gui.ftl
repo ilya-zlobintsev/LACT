@@ -247,3 +247,4 @@ color-scheme = Шема боје
 color-scheme-auto = Систем
 color-scheme-light = Светла
 color-scheme-dark = Тамна
+pcie-speed = ПЦИе брзина везе

@@ -14,7 +14,6 @@ isa = Befehlssatz
 l1-cache-per-cu = L1 Cache (Pro CU)
 l2-cache = L2 Cache
 l3-cache = L3-Cache
-pcie-speed = PCIe Schnittstellengeschwindigkeit
 rebar = Resizable BAR
 vbios-version = VBIOS Version
 cpu-vram = CPU Verfügbarer VRAM

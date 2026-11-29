@@ -199,6 +199,7 @@ pub struct DeviceInfo {
     pub vbios_version: Option<String>,
     pub link_info: LinkInfo,
     pub drm_info: Option<DrmInfo>,
+    pub vram_size: Option<u64>,
     #[serde(default)]
     pub flags: Vec<DeviceFlag>,
 }
@@ -210,7 +211,7 @@ impl DeviceInfo {
             .map_or(1.0, |info| info.vram_clock_ratio)
     }
 
-    pub fn info_elements(&self, stats: Option<&DeviceStats>) -> Vec<(String, Option<String>)> {
+    pub fn info_elements(&self) -> Vec<(String, Option<String>)> {
         let pci_info = self.pci_info.as_ref();
 
         let mut gpu_model = self
@@ -261,7 +262,7 @@ impl DeviceInfo {
             let _ = write!(card_model, " (0x{})", pci_info.subsystem_pci_info.model_id);
         }
 
-        let mut elements = vec![
+        let mut elements = [
             (fl!(LANGUAGE_LOADER, "gpu-model"), Some(gpu_model)),
             (fl!(LANGUAGE_LOADER, "subvendor"), Some(card_manufacturer)),
             (fl!(LANGUAGE_LOADER, "subdevice"), Some(card_model)),
@@ -273,22 +274,15 @@ impl DeviceInfo {
                 fl!(LANGUAGE_LOADER, "vbios-version"),
                 self.vbios_version.clone(),
             ),
-        ];
-
-        if let Some(stats) = stats {
-            elements.push((
+            (
                 fl!(LANGUAGE_LOADER, "vram-size"),
-                stats
-                    .vram
-                    .total
+                self.vram_size
                     .map(|size| format!("{} MiB", bytes_to_mib(size))),
-            ));
-        }
-
-        let mut elements = elements
-            .into_iter()
-            .map(|(key, value)| (key.clone(), value))
-            .collect::<Vec<_>>();
+            ),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.clone(), value))
+        .collect::<Vec<_>>();
 
         if let Some(drm_info) = &self.drm_info {
             let mut vram_type = drm_info.vram_type.clone();
@@ -373,14 +367,6 @@ impl DeviceInfo {
                     )),
                 ));
             }
-        }
-
-        if let (Some(max_link_speed), Some(max_link_width)) =
-            (&self.link_info.max_speed, &self.link_info.max_width)
-            && let (Some(current_link_speed), Some(current_link_width)) =
-                (&self.link_info.current_speed, &self.link_info.current_width)
-        {
-            elements.push((fl!(LANGUAGE_LOADER, "pcie-speed"), Some(format!("{current_link_speed} x{current_link_width} (Max: {max_link_speed} x{max_link_width})"))));
         }
 
         elements
@@ -639,6 +625,7 @@ pub struct DeviceStats {
     pub busy_percent: Option<u8>,
     pub performance_level: Option<PerformanceLevel>,
     pub active_power_mizer_mode: Option<PowerMizerMode>,
+    pub active_pcie_link_speed: Option<String>,
     pub supported_power_mizer_modes: Option<Vec<PowerMizerMode>>,
     pub active_power_states: Option<ActivePowerStates>,
     pub throttle_info: Option<BTreeMap<String, Vec<String>>>,

@@ -111,6 +111,7 @@ expression: device_info
       }
     },
     "vbios_version": "115-D050PIL-100",
+    "vram_size": 8573157376,
     "vulkan_instances": []
   },
   "pci_info": {
@@ -327,6 +328,7 @@ expression: device_info
     ]
   },
   "stats": {
+    "active_pcie_link_speed": "8.0 GT/s PCIe",
     "active_power_states": {
       "core": {
         "Index": 0

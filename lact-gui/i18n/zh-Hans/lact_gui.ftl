@@ -283,3 +283,4 @@ service-autostart = 开机时自动启动
 service-autostart-disable = 也关闭自动启动
 displays-missing = 未检测到显示器
 color-scheme = 配色方案
+pcie-speed = PCIe 链路速度

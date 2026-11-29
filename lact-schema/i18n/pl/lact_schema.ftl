@@ -9,7 +9,6 @@ gpu-family = Rodzina GPU
 asic-name = Nazwa ASIC
 subdevice = Wersja Karty
 cuda-cores = Rdzenie CUDA
-pcie-speed = Prędkość łącza PCIe
 l2-cache = Pamięć L2
 l3-cache = Pamięć L3
 cpu-vram = Dostępna Pamięć CPU VRAM

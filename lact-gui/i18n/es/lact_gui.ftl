@@ -247,3 +247,4 @@ color-scheme = Esquema de Color
 color-scheme-auto = Sistema
 color-scheme-light = Claro
 color-scheme-dark = Oscuro
+pcie-speed = Veloc. Enlace PCIe

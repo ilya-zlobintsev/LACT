@@ -207,7 +207,7 @@ theme = Tema
 theme-auto = Automatico
 vf-curve-editor = Editor della curva VF
 nvidia-vf-curve-warning =
-    L'editor della curva tensione-frequenza si basa su funzionalità del driver non documentate. 
+    L'editor della curva tensione-frequenza si basa su funzionalità del driver non documentate.
     <span weight = "heavy" underline = "single">Utilizzare a proprio rischio.</span>.
 voltage = Tensione
 frequency = Frequenza
@@ -317,3 +317,4 @@ mv = mV
 uma-carveout = Dimensione della memoria UMA riservata
 uma-carveout-caption = Quantità di memoria riservata come VRAM dedicata. È necessario riavviare il sistema affinché la modifica abbia effetto.
 pstate = Stato di alimentazione
+pcie-speed = Velocità Collegamento PCIe

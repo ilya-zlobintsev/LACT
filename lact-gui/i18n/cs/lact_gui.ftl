@@ -317,3 +317,4 @@ nvidia-pstate-offsets-description = Odkryje posuny i pro ostatní stavy krom P0.
 pstate = Stav napájení
 uma-carveout = Velikost vyčleněná v rámci UMA architektury
 uma-carveout-caption = Množství paměti rezervované jako vyhrazená videopaměť. Aby se projevilo, vyžaduje restart.
+pcie-speed = Rychlost linky PCIe
