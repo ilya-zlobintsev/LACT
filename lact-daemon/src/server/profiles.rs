@@ -67,7 +67,7 @@ pub async fn run_watcher(handler: Handler, mut command_rx: mpsc::Receiver<Profil
             }
         }
 
-        match gamemode.receieve_events(&gamemode_stop_notify) {
+        match gamemode.receieve_events() {
             Ok(mut rx) => {
                 let event_tx = event_tx.clone();
                 let stop_notify = gamemode_stop_notify.clone();
@@ -76,6 +76,10 @@ pub async fn run_watcher(handler: Handler, mut command_rx: mpsc::Receiver<Profil
                     let mut reconnect_attempt = 0;
                     loop {
                         select! {
+                            biased;
+                            () = stop_notify.notified() => {
+                                break;
+                            }
                             event = rx.recv() => {
                                 if let Some(event) = event {
                                     debug!("gamemode event: {event}");
@@ -83,7 +87,7 @@ pub async fn run_watcher(handler: Handler, mut command_rx: mpsc::Receiver<Profil
                                     reconnect_attempt = 0;
                                 } else if reconnect_attempt < GAMEMODE_MAX_RECONNECTS {
                                     reconnect_attempt += 1;
-                                    match gamemode.receieve_events(&stop_notify) {
+                                    match gamemode.receieve_events() {
                                        Ok(new_rx) => {
                                            info!("established new gamemode watcher");
                                            rx = new_rx;
@@ -97,9 +101,6 @@ pub async fn run_watcher(handler: Handler, mut command_rx: mpsc::Receiver<Profil
                                     break;
                                 }
                             },
-                            () = stop_notify.notified() => {
-                                break;
-                            }
                         };
                     }
                     debug!("exited gamemode watcher");
