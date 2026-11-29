@@ -434,14 +434,14 @@ impl AsyncComponent for AppModel {
                     software_page.widget().clone().upcast(),
                 ),
                 (
-                    PageId::ProcessMonitor,
-                    fl!(I18N, "process-monitor-page"),
-                    process_monitor_page.widget().clone().upcast(),
-                ),
-                (
                     PageId::Displays,
                     fl!(I18N, "displays-page"),
                     displays_page.widget().clone().upcast(),
+                ),
+                (
+                    PageId::ProcessMonitor,
+                    fl!(I18N, "process-monitor-page"),
+                    process_monitor_page.widget().clone().upcast(),
                 ),
             ],
             parent: root.clone(),
