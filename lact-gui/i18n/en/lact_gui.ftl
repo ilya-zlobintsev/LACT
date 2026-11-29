@@ -11,6 +11,7 @@ oc-page = Overclocking
 thermals-page = Thermals
 software-page = Software Info
 displays-page = Display Info
+process-monitor-page = Process Monitor
 detach-page = Detach {$page}
 page-detached = This page is open in another window.
 show-page-window = Focus Window
@@ -230,7 +231,6 @@ enable-pstate-config = P-State Configuration
 
 menu = Menu
 show-historical-charts = Show Graphs
-show-process-monitor = Show Process Monitor
 generate-debug-snapshot = Generate Debug Snapshot
 dump-vbios = Dump VBIOS
 reset-all-config = Reset All Configuration
