@@ -25,10 +25,10 @@ use indexmap::IndexMap;
 use lact_schema::{
     ActivePowerStates, CacheInfo, ClocksInfo, ClocksTable, ClockspeedStats, DeviceApiInfo,
     DeviceFlag, DeviceInfo, DeviceStats, DeviceType, DrmInfo, DrmMemoryInfo, FanControlMode,
-    FanStats, IntelDrmInfo, LinkInfo, NvidiaClockOffset, NvidiaClocksTable, NvidiaThermalInfo,
-    NvidiaVfPoint, NvidiaVoltageBoost, NvidiaVoltageOffset, PmfwInfo, PowerState, PowerStates,
-    PowerStats, ProcessInfo, ProcessList, ProcessType, ProcessUtilizationType, TemperatureEntry,
-    VoltageStats, VramStats,
+    FanStats, IntelDrmInfo, LinkInfo, NvidiaClockDomains, NvidiaClockOffset, NvidiaClocksTable,
+    NvidiaThermalInfo, NvidiaVfPoint, NvidiaVoltageBoost, NvidiaVoltageOffset, PmfwInfo,
+    PowerState, PowerStates, PowerStats, ProcessInfo, ProcessList, ProcessType,
+    ProcessUtilizationType, TemperatureEntry, VoltageStats, VramStats,
     config::{ClocksConfiguration, FanControlSettings, FanCurve, GpuConfig, NvidiaCurvePoint},
 };
 use nvapi::NvApi;
@@ -531,12 +531,12 @@ impl NvidiaGpuController {
         Ok(())
     }
 
-    fn get_clock_domain_offsets(&self) -> anyhow::Result<NvidiaClockDomainOffsets> {
+    fn get_clock_domain_offsets(&self) -> anyhow::Result<Option<NvidiaClockDomains>> {
         let Ok(arch) = self.device().architecture() else {
-            return Ok(NvidiaClockDomainOffsets::default());
+            return Ok(None);
         };
         if arch.as_c() < DeviceArchitecture::Ampere.as_c() {
-            return Ok(NvidiaClockDomainOffsets::default());
+            return Ok(None);
         }
 
         let (nvapi, handle) = self.nvapi.as_ref().context("NvAPI not available")?;
@@ -746,14 +746,6 @@ fn point_count_from_mask(mask: [u32; 8]) -> usize {
     count
 }
 
-#[derive(Default)]
-struct NvidiaClockDomainOffsets {
-    xbar_clock: Option<NvidiaClockOffset>,
-    sys_clock: Option<NvidiaClockOffset>,
-    xbar_voltage: Option<NvidiaVoltageOffset>,
-    sys_voltage: Option<NvidiaVoltageOffset>,
-}
-
 fn find_clock_domain(
     info: &ClockClkDomainsInfoV4,
     domain_id: NvGpuClockDomainId,
@@ -771,8 +763,8 @@ fn build_clock_domain_offsets(
     info: &ClockClkDomainsInfoV4,
     control: &ClockClkDomainsControlV2,
     include_msvdd: bool,
-) -> NvidiaClockDomainOffsets {
-    let mut offsets = NvidiaClockDomainOffsets::default();
+) -> Option<NvidiaClockDomains> {
+    let mut domains = NvidiaClockDomains::default();
 
     for domain_id in [NvGpuClockDomainId::Xbar, NvGpuClockDomainId::Sys] {
         let Some((index, domain)) = find_clock_domain(info, domain_id) else {
@@ -809,18 +801,18 @@ fn build_clock_domain_offsets(
 
         match domain_id {
             NvGpuClockDomainId::Xbar => {
-                offsets.xbar_clock = Some(clock_offset);
-                offsets.xbar_voltage = voltage_offset;
+                domains.xbar_clock_offset = Some(clock_offset);
+                domains.xbar_voltage_offset = voltage_offset;
             }
             NvGpuClockDomainId::Sys => {
-                offsets.sys_clock = Some(clock_offset);
-                offsets.sys_voltage = voltage_offset;
+                domains.sys_clock_offset = Some(clock_offset);
+                domains.sys_voltage_offset = voltage_offset;
             }
             _ => unreachable!(),
         }
     }
 
-    offsets
+    (domains != NvidiaClockDomains::default()).then_some(domains)
 }
 
 fn clock_domain_offsets(
@@ -1510,18 +1502,16 @@ impl GpuController for NvidiaGpuController {
             .inspect_err(|err| warn!("could not get voltage boost: {err:#}"))
             .ok();
 
-        let domain_offsets = self
+        let clock_domains = self
             .get_clock_domain_offsets()
             .inspect_err(|err| warn!("could not get clock domain offsets: {err:#}"))
-            .unwrap_or_default();
+            .ok()
+            .flatten();
 
         let table = NvidiaClocksTable {
             gpu_offsets,
             mem_offsets,
-            xbar_clock_offset: domain_offsets.xbar_clock,
-            sys_clock_offset: domain_offsets.sys_clock,
-            xbar_voltage_offset: domain_offsets.xbar_voltage,
-            sys_voltage_offset: domain_offsets.sys_voltage,
+            clock_domains,
             gpu_locked_clocks: *self.last_applied_gpu_locked_clocks.borrow(),
             vram_locked_clocks: *self.last_applied_vram_locked_clocks.borrow(),
             gpu_clock_range,

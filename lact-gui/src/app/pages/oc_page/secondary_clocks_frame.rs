@@ -106,10 +106,18 @@ impl relm4::SimpleComponent for SecondaryClocksFrame {
                 self.rows.clear();
                 self.size_groups = SizeGroups::default();
 
-                if let Some(ClocksTable::Nvidia(table)) = table.as_deref() {
+                if let Some(ClocksTable::Nvidia(table)) = table.as_deref()
+                    && let Some(clock_domains) = table.clock_domains
+                {
                     for (setting, offset) in [
-                        (SecondaryClockSetting::XbarClock, table.xbar_clock_offset),
-                        (SecondaryClockSetting::SysClock, table.sys_clock_offset),
+                        (
+                            SecondaryClockSetting::XbarClock,
+                            clock_domains.xbar_clock_offset,
+                        ),
+                        (
+                            SecondaryClockSetting::SysClock,
+                            clock_domains.sys_clock_offset,
+                        ),
                     ] {
                         if let Some(offset) = offset {
                             self.insert_row(
@@ -130,9 +138,12 @@ impl relm4::SimpleComponent for SecondaryClocksFrame {
                     for (setting, offset) in [
                         (
                             SecondaryClockSetting::XbarVoltage,
-                            table.xbar_voltage_offset,
+                            clock_domains.xbar_voltage_offset,
                         ),
-                        (SecondaryClockSetting::SysVoltage, table.sys_voltage_offset),
+                        (
+                            SecondaryClockSetting::SysVoltage,
+                            clock_domains.sys_voltage_offset,
+                        ),
                     ] {
                         if let Some(offset) = offset {
                             self.insert_row(

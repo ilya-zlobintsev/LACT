@@ -508,13 +508,7 @@ pub struct NvidiaClocksTable {
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub mem_offsets: IndexMap<u32, NvidiaClockOffset>,
     #[serde(default)]
-    pub xbar_clock_offset: Option<NvidiaClockOffset>,
-    #[serde(default)]
-    pub sys_clock_offset: Option<NvidiaClockOffset>,
-    #[serde(default)]
-    pub xbar_voltage_offset: Option<NvidiaVoltageOffset>,
-    #[serde(default)]
-    pub sys_voltage_offset: Option<NvidiaVoltageOffset>,
+    pub clock_domains: Option<NvidiaClockDomains>,
     #[serde(default)]
     pub gpu_locked_clocks: Option<(u32, u32)>,
     #[serde(default)]
@@ -527,6 +521,19 @@ pub struct NvidiaClocksTable {
     pub gpu_vf_curve: Vec<NvidiaVfPoint>,
     #[serde(default)]
     pub voltage_boost: Option<NvidiaVoltageBoost>,
+}
+
+#[skip_serializing_none]
+#[derive(Serialize, Deserialize, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NvidiaClockDomains {
+    #[serde(default)]
+    pub xbar_clock_offset: Option<NvidiaClockOffset>,
+    #[serde(default)]
+    pub sys_clock_offset: Option<NvidiaClockOffset>,
+    #[serde(default)]
+    pub xbar_voltage_offset: Option<NvidiaVoltageOffset>,
+    #[serde(default)]
+    pub sys_voltage_offset: Option<NvidiaVoltageOffset>,
 }
 
 /// Nvidia core voltage boost, in percent

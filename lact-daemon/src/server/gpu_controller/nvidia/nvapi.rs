@@ -807,7 +807,7 @@ pub struct ClockClientClkVfPointControlProgV1 {
 }
 
 // Byte offsets inside each ClockClkDomainInfoV4 / ClockClkDomainControlV2 entry:
-// (info min/max MHz i16 pair, control freq offset kHz i32, control rail 1 voltage offset uV i32)
+// (info min/max MHz i16 pair, control freq offset kHz i32, control rail 1 / MSVDD voltage offset uV i32; rail 0 is NVVDD)
 fn clock_domain_layout(domain_type: NvU32) -> Option<(usize, usize, usize)> {
     match domain_type {
         CLOCK_CLK_DOMAIN_TYPE_PROG_A => Some((0x3E, 0x10C, 0x114)),
