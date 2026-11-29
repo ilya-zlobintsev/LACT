@@ -247,3 +247,4 @@ about = Sobre
 daemon = Dimoni
 preferences = Preferències
 ui = UI
+pcie-speed = Velocitat de l'enllaç PCIe

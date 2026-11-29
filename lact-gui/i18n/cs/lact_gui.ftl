@@ -319,3 +319,4 @@ performance-level-profile-min-mclk-description = Režim profilování, který vy
 performance-level-profile-peak-description = Režim profilování, který vynutí takty GPU a videopaměti na nejvyšší úrovně
 enable-vf-curve = Povolit upravování křivky napětí a frekvence
 vf-curve-editing-disabled = Upravování křivky napětí a frekvence je zakázáno na stránce Přetaktování
+pcie-speed = Rychlost linky PCIe

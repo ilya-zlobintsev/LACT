@@ -307,3 +307,4 @@ display-physical-size = Taille physique
 display-connection = Connexion
 display-manufacture-date = Date de fabrication
 displays-missing = Aucun écrans détectes
+pcie-speed = Vitesse de liaison PCIe

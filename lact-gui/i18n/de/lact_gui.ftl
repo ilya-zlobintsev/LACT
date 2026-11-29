@@ -309,3 +309,4 @@ default-button = Standard
 service-setup-title = Diensteinrichtung
 service-autostart = Beim Hochfahren automatisch starten
 service-autostart-disable = Autostart auch deaktivieren
+pcie-speed = PCIe Schnittstellengeschwindigkeit

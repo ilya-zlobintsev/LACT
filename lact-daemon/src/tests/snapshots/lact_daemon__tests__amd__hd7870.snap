@@ -52,6 +52,7 @@ expression: device_info
     "vram": []
   },
   "stats": {
+    "active_pcie_link_speed": "8.0 GT/s PCIe",
     "clockspeed": {
       "gpu_clockspeed": 300,
       "sensors": {}

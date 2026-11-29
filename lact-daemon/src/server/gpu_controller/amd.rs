@@ -70,6 +70,7 @@ pub struct AmdGpuController {
     common: CommonControllerInfo,
     fan_control_handle: RefCell<Option<FanControlHandle>>,
     last_drm_util: RefCell<Option<DrmUtilMap>>,
+    gpu_pcie_port_bus: Option<PCI::BUS_INFO>,
 }
 
 impl AmdGpuController {
@@ -100,12 +101,21 @@ impl AmdGpuController {
             }
         };
 
+        #[cfg(not(test))]
+        let gpu_pcie_port_bus = handle
+            .get_pci_slot_name()
+            .and_then(|name| name.parse::<PCI::BUS_INFO>().ok())
+            .map(|bus_info| bus_info.get_gpu_pcie_port_bus());
+        #[cfg(test)]
+        let gpu_pcie_port_bus: Option<PCI::BUS_INFO> = None;
+
         Ok(Self {
             handle,
             drm_handle,
             common,
             fan_control_handle: RefCell::new(None),
             last_drm_util: RefCell::new(None),
+            gpu_pcie_port_bus,
         })
     }
 
@@ -594,17 +604,15 @@ impl AmdGpuController {
     }
 
     fn get_link_info(&self) -> LinkInfo {
-        #[cfg(not(test))]
-        let gpu_pcie_port_bus = self
-            .handle
-            .get_pci_slot_name()
-            .and_then(|name| name.parse::<PCI::BUS_INFO>().ok())
-            .map(|bus_info| bus_info.get_gpu_pcie_port_bus());
-        #[cfg(test)]
-        let gpu_pcie_port_bus: Option<PCI::BUS_INFO> = None;
-        let current_link = gpu_pcie_port_bus.and_then(|bus| bus.get_current_link_info());
-        let max_pcie_link = gpu_pcie_port_bus.and_then(|bus| bus.get_max_link_info());
-        let max_system_link = gpu_pcie_port_bus.and_then(|bus| bus.get_max_system_link());
+        let current_link = self
+            .gpu_pcie_port_bus
+            .and_then(|bus| bus.get_current_link_info());
+        let max_pcie_link = self
+            .gpu_pcie_port_bus
+            .and_then(|bus| bus.get_max_link_info());
+        let max_system_link = self
+            .gpu_pcie_port_bus
+            .and_then(|bus| bus.get_max_system_link());
 
         let max_link = if let (Some(max_pcie_link), Some(max_system_link)) =
             (max_pcie_link, max_system_link)
@@ -631,6 +639,16 @@ impl AmdGpuController {
                 .map(|link| format!("Gen {}", link.r#gen))
                 .or_else(|| self.handle.get_max_link_speed().ok()),
         }
+    }
+
+    fn active_pcie_link_speed(&self) -> Option<String> {
+        let current_link = self
+            .gpu_pcie_port_bus
+            .and_then(|bus| bus.get_current_link_info());
+
+        current_link
+            .map(|link| format!("Gen {}", link.r#gen))
+            .or_else(|| self.handle.get_current_link_speed().ok())
     }
 
     fn debugfs_path(&self) -> Option<PathBuf> {
@@ -800,6 +818,7 @@ impl GpuController for AmdGpuController {
                 vbios_version,
                 link_info,
                 drm_info,
+                vram_size: self.handle.get_total_vram().ok(),
                 flags,
             }
         })
@@ -1071,6 +1090,7 @@ impl GpuController for AmdGpuController {
                 .then_some(active_power_states)
             },
             throttle_info,
+            active_pcie_link_speed: self.active_pcie_link_speed(),
         }
     }
 

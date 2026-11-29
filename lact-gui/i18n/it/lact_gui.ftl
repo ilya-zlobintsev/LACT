@@ -311,3 +311,4 @@ vf-curve-flatten-selection = Appiattisci la selezione
 gpu-voltage-boost-tooltip = Controlla quanto del margine di tensione aggiuntivo definito dal driver sia effettivamente disponibile. Il 100% indica l'intero margine disponibile, non il 100% della tensione totale della GPU. Un margine maggiore può consentire frequenze più elevate, ma comporta un aumento del consumo energetico e della generazione di calore.
 service-setup-title = Setup Servizio
 setup-error = Errore di setup: { $error }
+pcie-speed = Velocità Collegamento PCIe

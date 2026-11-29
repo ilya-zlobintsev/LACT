@@ -301,3 +301,4 @@ color-scheme = Skema Warna
 color-scheme-auto = Sistem
 color-scheme-light = Terang
 color-scheme-dark = Gelap
+pcie-speed = Kecepatan Tautan PCIe

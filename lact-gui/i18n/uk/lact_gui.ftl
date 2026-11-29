@@ -78,3 +78,4 @@ amd-oc-detected-system-config =
         [unsupported] Не підтримується
        *[other] { $config }
     }</b>
+pcie-speed = Швидкість з'єднання PCIe

@@ -258,3 +258,4 @@ close = Sulje
 ui = Käyttöliittymä
 daemon = Daemoni
 displays-page = Näytä info
+pcie-speed = PCIe-linkin nopeus

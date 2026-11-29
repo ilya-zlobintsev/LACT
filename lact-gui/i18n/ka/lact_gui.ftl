@@ -319,3 +319,4 @@ performance-level-profile-min-mclk-description = პროფილირებ�
 performance-level-profile-peak-description = პროფილირების რეჟიმი, რომელიც GPU-ის და VRAM-ის საათებს აიძულებს, უმაღლეს დონეზე იმუშაოს
 enable-vf-curve = VF-ის მრუდის ჩასწორების ჩართვა
 vf-curve-editing-disabled = VF-ის მრუდის ჩასწორება გამორთულია OC-ის გვერდზე
+pcie-speed = PCIe კავშირის სიჩქარე
