@@ -213,7 +213,7 @@ pub struct FanControlSettings {
     pub mode: FanControlMode,
     #[serde(default = "default_fan_static_speed")]
     pub static_speed: f32,
-    pub temperature_key: String,
+    pub temperature_key: Option<String>,
     pub interval_ms: u64,
     pub curve: FanCurve,
     pub spindown_delay_ms: Option<u64>,
@@ -226,7 +226,7 @@ impl Default for FanControlSettings {
         Self {
             mode: FanControlMode::default(),
             static_speed: default_fan_static_speed(),
-            temperature_key: "edge".to_owned(),
+            temperature_key: None,
             interval_ms: 500,
             curve: FanCurve(default_fan_curve()),
             spindown_delay_ms: None,
@@ -242,7 +242,7 @@ pub fn default_fan_static_speed() -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::GpuConfig;
+    use super::{FanControlSettings, GpuConfig};
 
     #[test]
     fn deserialize_config_json() {
@@ -256,5 +256,29 @@ mod tests {
                 .get(&0)
                 .unwrap()
         );
+        assert_eq!(
+            Some("edge"),
+            config
+                .fan_control_settings
+                .as_ref()
+                .and_then(|s| s.temperature_key.as_deref())
+        );
+    }
+
+    #[test]
+    fn fan_control_settings_omits_unset_temperature_key() {
+        let defaults = FanControlSettings::default();
+        let serialized = serde_json::to_value(&defaults).unwrap();
+        assert!(serialized.get("temperature_key").is_none());
+
+        let parsed: FanControlSettings = serde_json::from_value(serialized).unwrap();
+        assert_eq!(parsed.temperature_key, None);
+
+        let with_key = FanControlSettings {
+            temperature_key: Some("junction".to_owned()),
+            ..FanControlSettings::default()
+        };
+        let serialized_with_key = serde_json::to_value(&with_key).unwrap();
+        assert_eq!(serialized_with_key["temperature_key"], "junction");
     }
 }
