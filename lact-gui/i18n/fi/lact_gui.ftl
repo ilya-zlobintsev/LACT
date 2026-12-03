@@ -139,7 +139,6 @@ vram-pstates = VRAM:n virtatilat
 pstates-manual-needed = P-tilan määritysten ottaminen käyttöön edellyttää, että suorituskykytasoksi asetetaan Manuaalinen:ksi.
 enable-pstate-config = P-tilan määritys
 show-historical-charts = Näytä kaaviot
-show-process-monitor = Näytä prosessien valvonta
 generate-debug-snapshot = Luo viankorjaustilannevedos
 reset-all-config = Nollaa koko kokoonpano
 stats-update-interval = Päivitysväli (ms)
