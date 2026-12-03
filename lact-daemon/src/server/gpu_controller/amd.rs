@@ -237,7 +237,10 @@ impl AmdGpuController {
             .cloned()
             .context("This GPU has no monitor")?;
 
-        let temp_key = settings.temperature_key.as_deref().unwrap_or("edge");
+        let temp_key = settings
+            .temperature_key
+            .unwrap_or_else(|| "edge".to_owned());
+        let interval_ms = settings.interval_ms.unwrap_or(DEFAULT_FAN_INTERVAL_MS);
         let temps = hw_mon.get_temps();
         match temps.len() {
             0 => return Err(anyhow!("GPU has no temperature reporting")),
@@ -247,7 +250,7 @@ impl AmdGpuController {
                 );
             }
             _ => {
-                if !temps.contains_key(temp_key) {
+                if !temps.contains_key(&temp_key) {
                     return Err(anyhow!(
                         "Sensor with name {temp_key} not found, available sensors: {}",
                         temps
@@ -280,11 +283,7 @@ impl AmdGpuController {
             // If the fan speed could was able to be set at least once
             let mut control_available = false;
 
-            let temp_key = settings
-                .temperature_key
-                .unwrap_or_else(|| "edge".to_owned());
-            let interval =
-                Duration::from_millis(settings.interval_ms.unwrap_or(DEFAULT_FAN_INTERVAL_MS));
+            let interval = Duration::from_millis(interval_ms);
             let spindown_delay = Duration::from_millis(settings.spindown_delay_ms.unwrap_or(0));
             #[allow(clippy::cast_precision_loss)]
             let change_threshold = settings.change_threshold.unwrap_or(0) as f32;
@@ -395,10 +394,7 @@ impl AmdGpuController {
 
         *notify_guard = Some((notify, handle));
 
-        debug!(
-            "started fan control with interval {}ms",
-            settings.interval_ms.unwrap_or(DEFAULT_FAN_INTERVAL_MS)
-        );
+        debug!("started fan control with interval {interval_ms}ms");
 
         Ok(())
     }
@@ -1227,11 +1223,12 @@ impl GpuController for AmdGpuController {
                 if let Some(ref settings) = config.fan_control_settings {
                     match settings.mode {
                         lact_schema::FanControlMode::Static => {
-                            let static_speed = settings
-                                .static_speed
-                                .context("Static fan speed not provided")?;
                             let fan_handles = self
-                                .set_static_fan_control(static_speed)
+                                .set_static_fan_control(
+                                    settings
+                                        .static_speed
+                                        .context("Static fan speed not provided")?,
+                                )
                                 .await
                                 .context("Failed to set static fan control")?;
 

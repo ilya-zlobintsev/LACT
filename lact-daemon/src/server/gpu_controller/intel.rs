@@ -831,15 +831,16 @@ impl GpuController for IntelGpuController {
                 if let Some(ref settings) = config.fan_control_settings {
                     match settings.mode {
                         lact_schema::FanControlMode::Static => {
-                            let static_speed = settings
-                                .static_speed
-                                .context("Static fan speed not provided")?;
-                            self.set_fans_static_speed(static_speed)?;
+                            self.set_fans_static_speed(
+                                settings
+                                    .static_speed
+                                    .context("Static fan speed not provided")?,
+                            )?;
                         }
                         lact_schema::FanControlMode::Curve => {
-                            let curve =
-                                settings.curve.as_ref().context("Fan curve not provided")?;
-                            self.apply_fan_curve(curve)?;
+                            self.apply_fan_curve(
+                                settings.curve.as_ref().context("Fan curve not provided")?,
+                            )?;
                         }
                     }
                 }

@@ -216,6 +216,7 @@ impl NvidiaGpuController {
         let notify = Rc::new(Notify::new());
         let task_notify = notify.clone();
 
+        let interval_ms = settings.interval_ms.unwrap_or(DEFAULT_FAN_INTERVAL_MS);
         let nvml = self.nvml.clone();
         let pci_slot_id = self.common.pci_slot_name.clone();
         debug!("spawning new fan control task");
@@ -228,8 +229,7 @@ impl NvidiaGpuController {
             let mut last_pwm = (None, Instant::now());
             let mut last_temp = 0;
 
-            let interval =
-                Duration::from_millis(settings.interval_ms.unwrap_or(DEFAULT_FAN_INTERVAL_MS));
+            let interval = Duration::from_millis(interval_ms);
             let spindown_delay = Duration::from_millis(settings.spindown_delay_ms.unwrap_or(0));
             #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
             let change_threshold = settings.change_threshold.unwrap_or(0) as i32;
@@ -315,10 +315,7 @@ impl NvidiaGpuController {
 
         *notify_guard = Some((notify, handle));
 
-        debug!(
-            "started fan control with interval {}ms",
-            settings.interval_ms.unwrap_or(DEFAULT_FAN_INTERVAL_MS)
-        );
+        debug!("started fan control with interval {interval_ms}ms");
 
         Ok(())
     }
@@ -1345,6 +1342,9 @@ impl GpuController for NvidiaGpuController {
 
                     FanControlMode::Curve => {
                         let curve = settings.curve.as_ref().context("Fan curve not provided")?;
+                        if curve.0.is_empty() {
+                            bail!("Cannot use empty fan curve");
+                        }
                         let (min_speed, max_speed) = device
                             .min_max_fan_speed()
                             .context("Could not get fan speed range")?;

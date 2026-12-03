@@ -1,6 +1,6 @@
 use super::{
     ThermalsPageMsg,
-    fan_curve::{DEFAULT_SPEED_RANGE, DEFAULT_TEMP_RANGE},
+    fan_curve::{DEFAULT_TEMP_RANGE, fan_speed_range},
 };
 use crate::{
     APP_BROKER, I18N,
@@ -22,7 +22,7 @@ use i18n_embed_fl::fl;
 use lact_schema::{
     DeviceFlag, DeviceInfo, DeviceStats, FanControlMode, FanCurveMap, NvidiaThermalOptions,
     PmfwOptions,
-    config::{FanControlSettings, FanCurve, GpuConfig},
+    config::{FanControlSettings, FanCurve, GpuConfig, default_fan_static_speed},
 };
 use relm4::{ComponentParts, ComponentSender, WidgetTemplate, css, factory::FactoryHashMap};
 use std::{collections::HashSet, sync::Arc};
@@ -114,6 +114,9 @@ impl relm4::Component for ThermalsFrame {
         PageSection {
             set_name: fl!(I18N, "thermals-page"),
             set_hide_visible_container: true,
+            #[watch]
+            set_visible: model.has_fan_speed
+                || model.rows.get(&ThermalSetting::NvidiaTargetTemperature).is_some(),
             // Disable fan configuration when overdrive is disabled on GPUs that have PMFW (RDNA3+)
             #[watch]
             set_sensitive: model.custom_control_supported,
@@ -209,30 +212,13 @@ impl relm4::Component for ThermalsFrame {
                     self.size_groups = SizeGroups::default();
                     self.changed_settings.clear();
                     self.has_nvidia_target_temp_default =
-                        stats.nvidia_thermal_info.target_temp_default.is_some();
-
-                    if let Some(info) = stats.nvidia_thermal_info.target_temp {
-                        let (min, max) = info.allowed_range.unwrap_or((0, info.current));
-                        if min != 0 || max != 0 {
-                            self.insert_adjustment_row(
-                                ThermalSetting::NvidiaTargetTemperature,
-                                fl!(I18N, "target-temp"),
-                                String::new(),
-                                AdjustmentInit {
-                                    unit: "°C".into(),
-                                    value: f64::from(info.current),
-                                    default_value: stats
-                                        .nvidia_thermal_info
-                                        .target_temp_default
-                                        .map(f64::from),
-                                    lower: f64::from(min),
-                                    upper: f64::from(max),
-                                    page_increment: 5.0,
-                                    ..Default::default()
-                                },
-                            );
-                        }
-                    }
+                        self.insert_fan_info_row(
+                            ThermalSetting::NvidiaTargetTemperature,
+                            fl!(I18N, "target-temp"),
+                            "°C",
+                            stats.nvidia_thermal_info.target_temp,
+                            stats.nvidia_thermal_info.target_temp_default,
+                        ) && stats.nvidia_thermal_info.target_temp_default.is_some();
 
                     let selected_mode =
                         stats.fan.control_mode.filter(|_| stats.fan.control_enabled);
@@ -284,7 +270,7 @@ impl relm4::Component for ThermalsFrame {
                             pmfw_info.minimum_pwm,
                         ),
                     ] {
-                        self.insert_fan_info_row(setting, title, unit, info);
+                        self.insert_fan_info_row(setting, title, unit, info, None);
                     }
 
                     self.temp_keys = stats
@@ -388,25 +374,27 @@ impl relm4::Component for ThermalsFrame {
                         );
                     }
 
-                    let speed_range = stats
-                        .fan
-                        .pwm_min
-                        .zip(stats.fan.pwm_max)
-                        .map(|(min, max)| {
-                            let min = min as f32 / f32::from(u8::MAX);
-                            let max = max as f32 / f32::from(u8::MAX);
-                            min..=max
-                        })
-                        .unwrap_or(DEFAULT_SPEED_RANGE);
+                    let speed_range = fan_speed_range(&stats.fan);
+                    let lower = (f64::from(*speed_range.start()) * 100.0).round();
+                    let upper = (f64::from(*speed_range.end()) * 100.0).round();
                     self.insert_adjustment_row(
                         ThermalSetting::StaticSpeed,
                         fl!(I18N, "static-speed"),
                         String::new(),
                         AdjustmentInit {
                             unit: "%".into(),
-                            value: f64::from(stats.fan.static_speed.unwrap_or(0.5) * 100.0),
-                            lower: (f64::from(*speed_range.start()) * 100.0).round(),
-                            upper: (f64::from(*speed_range.end()) * 100.0).round(),
+                            value: f64::from(
+                                stats
+                                    .fan
+                                    .static_speed
+                                    .unwrap_or_else(default_fan_static_speed)
+                                    * 100.0,
+                            ),
+                            default_value: Some(
+                                (f64::from(default_fan_static_speed()) * 100.0).clamp(lower, upper),
+                            ),
+                            lower,
+                            upper,
                             page_increment: 5.0,
                             ..Default::default()
                         },
@@ -431,14 +419,18 @@ impl relm4::Component for ThermalsFrame {
                         fl!(I18N, "zero-rpm-stop-temp"),
                         "°C",
                         pmfw_info.zero_rpm_temperature,
+                        None,
                     );
 
                     self.update_row_visibility();
                     sender
-                        .output(ThermalsPageMsg::FanModeChanged(selected_mode))
+                        .output(ThermalsPageMsg::FanModeChanged(self.selected_mode()))
                         .unwrap();
                 } else if fan_speed_changed {
                     self.update_row_visibility();
+                    sender
+                        .output(ThermalsPageMsg::FanModeChanged(self.selected_mode()))
+                        .unwrap();
                 }
             }
             ThermalsFrameMsg::SettingChanged(setting) => {
@@ -479,42 +471,36 @@ impl ThermalsFrame {
                     .map(|value| value as f32 / 100.0),
                 ..Default::default()
             },
-            FanControlMode::Curve => FanControlSettings {
-                mode: FanControlMode::Curve,
-                curve: Some(FanCurve(curve)),
-                temperature_key: self
-                    .rows
-                    .get(&ThermalSetting::TemperatureSensor)
-                    .and_then(|row| row.get_value().as_selected())
-                    .and_then(|index| self.temp_keys.get(index as usize).cloned()),
-                interval_ms: (!self.has_pmfw)
-                    .then(|| {
-                        stored_config
-                            .fan_control_settings
-                            .as_ref()
-                            .and_then(|settings| settings.interval_ms)
-                    })
-                    .flatten(),
-                spindown_delay_ms: self
-                    .rows
-                    .get(&ThermalSetting::SpindownDelay)
-                    .and_then(SettingRow::serialize)
-                    .and_then(SettingRowValue::as_numeric)
-                    .map(|value| value as u64),
-                change_threshold: self
-                    .rows
-                    .get(&ThermalSetting::ChangeThreshold)
-                    .and_then(SettingRow::serialize)
-                    .and_then(SettingRowValue::as_numeric)
-                    .map(|value| value as u64),
-                auto_threshold: self
-                    .rows
-                    .get(&ThermalSetting::AutoThreshold)
-                    .and_then(SettingRow::serialize)
-                    .and_then(SettingRowValue::as_numeric)
-                    .map(|value| value as u64),
-                static_speed: None,
-            },
+            FanControlMode::Curve => {
+                let serialized_u64 = |setting| {
+                    self.rows
+                        .get(&setting)
+                        .and_then(SettingRow::serialize)
+                        .and_then(SettingRowValue::as_numeric)
+                        .map(|value| value as u64)
+                };
+                FanControlSettings {
+                    mode: FanControlMode::Curve,
+                    curve: Some(FanCurve(curve)),
+                    temperature_key: self
+                        .rows
+                        .get(&ThermalSetting::TemperatureSensor)
+                        .and_then(|row| row.get_value().as_selected())
+                        .and_then(|index| self.temp_keys.get(index as usize).cloned()),
+                    interval_ms: (!self.has_pmfw)
+                        .then(|| {
+                            stored_config
+                                .fan_control_settings
+                                .as_ref()
+                                .and_then(|settings| settings.interval_ms)
+                        })
+                        .flatten(),
+                    spindown_delay_ms: serialized_u64(ThermalSetting::SpindownDelay),
+                    change_threshold: serialized_u64(ThermalSetting::ChangeThreshold),
+                    auto_threshold: serialized_u64(ThermalSetting::AutoThreshold),
+                    static_speed: None,
+                }
+            }
         });
 
         let pmfw_u32 = |setting, stored: Option<u32>| {
@@ -595,11 +581,15 @@ impl ThermalsFrame {
     }
 
     fn selected_mode(&self) -> Option<FanControlMode> {
-        self.rows
-            .get(&ThermalSetting::Mode)?
-            .get_value()
-            .as_selected()
-            .and_then(|index| FAN_MODES.get(index as usize).copied().flatten())
+        self.has_fan_speed
+            .then(|| {
+                self.rows
+                    .get(&ThermalSetting::Mode)?
+                    .get_value()
+                    .as_selected()
+                    .and_then(|index| FAN_MODES.get(index as usize).copied().flatten())
+            })
+            .flatten()
     }
 
     fn has_pmfw_options(&self) -> bool {
@@ -643,9 +633,10 @@ impl ThermalsFrame {
         title: String,
         unit: &str,
         info: Option<FanInfo>,
-    ) {
+        default_value: Option<u32>,
+    ) -> bool {
         let Some(info) = info else {
-            return;
+            return false;
         };
         let (min, max) = info.allowed_range.unwrap_or((0, info.current));
         if min != 0 || max != 0 {
@@ -656,12 +647,16 @@ impl ThermalsFrame {
                 AdjustmentInit {
                     unit: unit.into(),
                     value: f64::from(info.current),
+                    default_value: default_value.map(f64::from),
                     lower: f64::from(min),
                     upper: f64::from(max),
                     page_increment: 5.0,
                     ..Default::default()
                 },
             );
+            true
+        } else {
+            false
         }
     }
 
@@ -669,7 +664,8 @@ impl ThermalsFrame {
         let mode = self.selected_mode();
         for setting in self.rows.keys() {
             let visible = match setting {
-                ThermalSetting::NvidiaTargetTemperature | ThermalSetting::Mode => true,
+                ThermalSetting::NvidiaTargetTemperature => true,
+                ThermalSetting::Mode => self.has_fan_speed,
                 ThermalSetting::TargetTemperature
                 | ThermalSetting::AcousticLimit
                 | ThermalSetting::AcousticTarget

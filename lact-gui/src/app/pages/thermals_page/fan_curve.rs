@@ -5,7 +5,7 @@ use crate::{
 use adw::prelude::*;
 use gtk::gdk;
 use i18n_embed_fl::fl;
-use lact_schema::{FanCurveMap, default_fan_curve};
+use lact_schema::{FanCurveMap, FanStats, default_fan_curve};
 use plotters::{
     chart::ChartBuilder,
     prelude::{Circle, EmptyElement, IntoDrawingArea, Text},
@@ -32,7 +32,14 @@ pub const DEFAULT_SPEED_RANGE: RangeInclusive<f32> = 0.0..=1.0;
 const TEMPERATURE_DRAG_MARGIN: f32 = 4.0;
 const PERCENTAGE_DRAG_MARGIN: f32 = 0.04;
 
-pub(super) struct FanCurveEditor {
+pub fn fan_speed_range(fan: &FanStats) -> RangeInclusive<f32> {
+    fan.pwm_min
+        .zip(fan.pwm_max)
+        .map(|(min, max)| (min as f32 / f32::from(u8::MAX))..=(max as f32 / f32::from(u8::MAX)))
+        .unwrap_or(DEFAULT_SPEED_RANGE)
+}
+
+pub struct FanCurveEditor {
     /// PMFW fan control on AMD RDNA3+ with fixed length
     hw_based_fan_curve: bool,
     chart: Rc<ChartState>,
@@ -53,16 +60,15 @@ struct ChartState {
 }
 
 #[derive(Debug)]
-pub(super) struct FanCurveSetup {
+pub struct FanCurveSetup {
     pub curve: FanCurveMap,
     pub hw_based: bool,
     pub speed_range: RangeInclusive<f32>,
     pub temperature_range: RangeInclusive<f32>,
-    pub curve_active: bool,
 }
 
 #[derive(Debug)]
-pub(super) enum FanCurveEditorMsg {
+pub enum FanCurveEditorMsg {
     Show,
     Hide,
     Setup(FanCurveSetup),
@@ -144,6 +150,8 @@ impl relm4::Component for FanCurveEditor {
                             connect_clicked => FanCurveEditorMsg::RemovePoint,
                             #[watch]
                             set_visible: !model.hw_based_fan_curve,
+                            #[watch]
+                            set_sensitive: model.chart.data.borrow().len() > 1,
                         },
 
                         gtk::Box {
@@ -156,6 +164,8 @@ impl relm4::Component for FanCurveEditor {
                                 set_label: &fl!(I18N, "default-button"),
                                 add_css_class: css::DESTRUCTIVE_ACTION,
                                 set_valign: gtk::Align::Center,
+                                #[watch]
+                                set_sensitive: *model.chart.data.borrow() != model.default_curve_points(),
                                 connect_clicked => FanCurveEditorMsg::DefaultCurve,
                             },
 
@@ -227,10 +237,6 @@ impl relm4::Component for FanCurveEditor {
                 *self.chart.temperature_range.borrow_mut() = setup.temperature_range;
                 self.hw_based_fan_curve = setup.hw_based;
 
-                if !setup.curve_active {
-                    root.set_visible(false);
-                }
-
                 widgets.drawing_area.queue_draw();
             }
             FanCurveEditorMsg::DragStart => {
@@ -262,25 +268,25 @@ impl relm4::Component for FanCurveEditor {
                 );
             }
             FanCurveEditorMsg::RemovePoint => {
-                self.edit_curve(
-                    |curve| {
-                        curve.pop();
-                    },
-                    widgets,
-                );
+                if self.chart.data.borrow().len() > 1 {
+                    self.edit_curve(
+                        |curve| {
+                            curve.pop();
+                        },
+                        widgets,
+                    );
+                }
             }
             FanCurveEditorMsg::DefaultCurve => {
-                self.edit_curve(
-                    |curve| {
-                        *curve = normalize_fan_curve(
-                            default_fan_curve(),
-                            &self.chart.temperature_range.borrow(),
-                            &self.chart.speed_range.borrow(),
-                        )
-                        .collect();
-                    },
-                    widgets,
-                );
+                let default_points = self.default_curve_points();
+                if *self.chart.data.borrow() != default_points {
+                    self.edit_curve(
+                        |curve| {
+                            *curve = default_points;
+                        },
+                        widgets,
+                    );
+                }
             }
         }
         self.update_view(widgets, sender);
@@ -290,6 +296,15 @@ impl relm4::Component for FanCurveEditor {
 impl FanCurveEditor {
     pub fn get_curve(&self) -> FanCurveMap {
         self.chart.data.borrow().iter().copied().collect()
+    }
+
+    fn default_curve_points(&self) -> Vec<(i32, f32)> {
+        normalize_fan_curve(
+            default_fan_curve(),
+            &self.chart.temperature_range.borrow(),
+            &self.chart.speed_range.borrow(),
+        )
+        .collect()
     }
 
     fn edit_curve(&self, f: impl FnOnce(&mut Vec<(i32, f32)>), widgets: &FanCurveEditorWidgets) {
