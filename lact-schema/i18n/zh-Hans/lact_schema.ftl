@@ -17,7 +17,6 @@ l1-cache-per-cu = 一级缓存 (每计算单元)
 l2-cache = 二级缓存
 l3-cache = 三级缓存
 cpu-vram = CPU 可访问显存
-pcie-speed = PCIe 链路速度
 enabled = 已启用
 disabled = 已禁用
 rebar = Resizable BAR

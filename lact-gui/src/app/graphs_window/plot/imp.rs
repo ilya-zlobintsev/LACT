@@ -199,6 +199,7 @@ mod benches {
                     nvidia_thermal_info: Default::default(),
                     active_power_mizer_mode: None,
                     supported_power_mizer_modes: None,
+                    active_pcie_link_speed: None,
                     performance_level: Some(PerformanceLevel::Auto),
                     power: PowerStats {
                         average: Some(36.0),

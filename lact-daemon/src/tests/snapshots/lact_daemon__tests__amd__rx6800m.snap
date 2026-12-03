@@ -61,6 +61,7 @@ expression: device_info
       }
     },
     "vbios_version": "SWBRT80176.001",
+    "vram_size": 12868124672,
     "vulkan_instances": []
   },
   "pci_info": {
@@ -476,6 +477,7 @@ expression: device_info
     ]
   },
   "stats": {
+    "active_pcie_link_speed": "16.0 GT/s PCIe",
     "active_power_states": {
       "core": "Sleep",
       "memory": {

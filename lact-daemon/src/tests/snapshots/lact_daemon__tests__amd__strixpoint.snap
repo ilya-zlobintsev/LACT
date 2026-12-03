@@ -169,6 +169,7 @@ expression: device_info
       }
     },
     "vbios_version": "113-STRIXEMU-001",
+    "vram_size": 536870912,
     "vulkan_instances": []
   },
   "pci_info": {
@@ -234,6 +235,7 @@ expression: device_info
     ]
   },
   "stats": {
+    "active_pcie_link_speed": "16.0 GT/s PCIe",
     "active_power_states": {
       "core": {
         "Index": 1

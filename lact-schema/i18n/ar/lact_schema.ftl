@@ -13,7 +13,6 @@ isa = مجموعة التعليمات
 l1-cache-per-cu = ذاكرة التخزين المؤقتة L1 (لكل وحدة حوسبة)
 l3-cache = ذاكرة التخزين المؤقتة L3
 rebar = BAR قابل لتغيير الحجم
-pcie-speed = سرعة رابط PCIe
 enabled = ممكّن
 vram-type = نوع ذاكرة الفيديو (VRAM)
 subvendor = الشركة المصنعة للكرت

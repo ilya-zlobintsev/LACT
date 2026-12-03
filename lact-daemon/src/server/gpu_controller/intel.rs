@@ -753,6 +753,8 @@ impl GpuController for IntelGpuController {
                 ..Default::default()
             };
 
+            let vram_info = self.drm.get_vram_info();
+
             let mut flags = vec![];
 
             if self.has_fan_control() {
@@ -766,6 +768,11 @@ impl GpuController for IntelGpuController {
                 vbios_version: None,
                 link_info: LinkInfo::default(),
                 drm_info: Some(drm_info),
+                vram_size: if vram_info.total == 0 {
+                    None
+                } else {
+                    Some(vram_info.total)
+                },
                 flags,
             }
         })
