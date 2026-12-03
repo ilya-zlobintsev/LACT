@@ -278,6 +278,27 @@ impl IntelGpuController {
         self.write_file(path, contents)
     }
 
+    // copied from read_hwmon_files
+    fn count_hwmon_files(&self, prefix: &str, suffix: &str) -> u32 {
+        let mut files: u32 = 0;
+        self.hwmon_path
+            .as_ref()
+            .and_then(|hwmon_path| {
+                let entries = fs::read_dir(hwmon_path).ok()?;
+                for entry in entries.flatten() {
+                    if let Some(name) = entry.file_name().to_str()
+                        && let Some(_infix) = name
+                        .strip_prefix(prefix)
+                        .and_then(|name| name.strip_suffix(suffix))
+                    {
+                        files += 1;
+                    }
+                }
+                Some(hwmon_path)
+            });
+        files
+    }
+
     #[allow(
         clippy::cast_precision_loss,
         clippy::cast_sign_loss,
