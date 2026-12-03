@@ -145,7 +145,6 @@ vram-pstates = 显存电源状态
 pstates-manual-needed = 必须将性能等级设置为“手动”，才能切换电源状态
 enable-pstate-config = 启用电源状态配置
 show-historical-charts = 显示图表
-show-process-monitor = 显示进程监视器
 generate-debug-snapshot = 生成调试快照
 dump-vbios = 转储 VBIOS
 reset-all-config = 重置所有配置

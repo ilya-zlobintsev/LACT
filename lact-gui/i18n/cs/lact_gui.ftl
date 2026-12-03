@@ -119,7 +119,6 @@ vram-pstates = Stavy napájení videopaměti
 pstates-manual-needed = Aby bylo možné zapnout nastavování P-State, je třeba výkonnostní úroveň nastavit na „ručně“.
 enable-pstate-config = Nastavení P-State
 show-historical-charts = Zobrazit grafy
-show-process-monitor = Zobrazit monitor procesů
 generate-debug-snapshot = Vytvořit ladící zachycený stav
 dump-vbios = Pořídit výpis VBIOS firmware
 reset-all-config = Vrátit veškerá nastavení na výchozí hodnoty

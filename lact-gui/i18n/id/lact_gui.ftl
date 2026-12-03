@@ -143,7 +143,6 @@ vram-pstates = Status Daya VRAM
 pstates-manual-needed = Untuk mengaktifkan konfigurasi P-State, tingkat kinerja harus diatur ke Manual.
 enable-pstate-config = Konfigurasi P-State
 show-historical-charts = Tampilkan Grafik
-show-process-monitor = Tampilkan Monitor Proses
 generate-debug-snapshot = Buat Snapshot Debug
 dump-vbios = Dump VBIOS
 reset-all-config = Reset Semua Konfigurasi

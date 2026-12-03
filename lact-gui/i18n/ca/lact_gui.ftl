@@ -128,7 +128,6 @@ vram-pstates = Estats d'energia de la VRAM
 pstates-manual-needed = El nivell de rendiment s'ha d'establir a 'manual' per canviar els estats d'energia
 enable-pstate-config = Habilita la configuració de l'estat d'energia
 show-historical-charts = Mostra els Gràfics
-show-process-monitor = Mostra el monitor de processos
 generate-debug-snapshot = Genera una captura de depuració
 dump-vbios = Bolca la VBIOS
 reset-all-config = Restableix tota la configuració

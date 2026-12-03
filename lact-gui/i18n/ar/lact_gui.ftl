@@ -171,7 +171,6 @@ generate-debug-snapshot = ولّد لقطة تصحيح
 dump-vbios = تفريغ VBIOS
 reset-all-config = صفّر كل التضبيطات
 stats-update-interval = فترة التحديث (مللي ثانية)
-show-process-monitor = أظهر مراقب العمليات
 revert-button = أرجع
 edit-graphs = عدّل
 temperature-sensor = مستشعر درجة الحرارة
