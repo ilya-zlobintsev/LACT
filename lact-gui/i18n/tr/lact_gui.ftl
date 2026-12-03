@@ -176,7 +176,6 @@ pstates-manual-needed = P-State yapılandırmasını etkinleştirmek için perfo
 enable-pstate-config = P-State Yapılandırması
 menu = Menü
 show-historical-charts = Geçmiş Grafikleri Göster
-show-process-monitor = İşlem İzleyicisini Göster
 generate-debug-snapshot = Hata Ayıklama Anlık Görüntüsü Oluştur
 dump-vbios = VBIOS Dökümünü Al
 reset-all-config = Tüm Ayarları Sıfırla
