@@ -204,7 +204,6 @@ pstates-manual-needed = 若要啟用 P-State 設定，必須將效能等級設�
 enable-pstate-config = P 狀態組態配置
 menu = 選單
 show-historical-charts = 顯示圖表
-show-process-monitor = 顯示行程監視器
 generate-debug-snapshot = 產生除錯快照
 dump-vbios = 匯出 VBIOS
 reset-all-config = 重設所有組態配置
