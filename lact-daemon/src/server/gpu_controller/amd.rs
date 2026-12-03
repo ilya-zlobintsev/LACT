@@ -1,6 +1,6 @@
 mod drm;
 
-use super::{CommonControllerInfo, FanControlHandle, GpuController};
+use super::{CommonControllerInfo, DEFAULT_FAN_INTERVAL_MS, FanControlHandle, GpuController};
 use crate::server::gpu_controller::common::{
     fan_control::FanCurveExt,
     fdinfo::{self, DrmUtilMap},
@@ -227,6 +227,7 @@ impl AmdGpuController {
             .cloned()
             .context("This GPU has no monitor")?;
 
+        let temp_key = settings.temperature_key.as_deref().unwrap_or("edge");
         let temps = hw_mon.get_temps();
         match temps.len() {
             0 => return Err(anyhow!("GPU has no temperature reporting")),
@@ -236,10 +237,9 @@ impl AmdGpuController {
                 );
             }
             _ => {
-                if !temps.contains_key(&settings.temperature_key) {
+                if !temps.contains_key(temp_key) {
                     return Err(anyhow!(
-                        "Sensor with name {} not found, available sensors: {}",
-                        settings.temperature_key,
+                        "Sensor with name {temp_key} not found, available sensors: {}",
                         temps
                             .keys()
                             .map(String::as_str)
@@ -270,8 +270,11 @@ impl AmdGpuController {
             // If the fan speed could was able to be set at least once
             let mut control_available = false;
 
-            let temp_key = settings.temperature_key.clone();
-            let interval = Duration::from_millis(settings.interval_ms);
+            let temp_key = settings
+                .temperature_key
+                .unwrap_or_else(|| "edge".to_owned());
+            let interval =
+                Duration::from_millis(settings.interval_ms.unwrap_or(DEFAULT_FAN_INTERVAL_MS));
             let spindown_delay = Duration::from_millis(settings.spindown_delay_ms.unwrap_or(0));
             #[allow(clippy::cast_precision_loss)]
             let change_threshold = settings.change_threshold.unwrap_or(0) as f32;
@@ -384,7 +387,7 @@ impl AmdGpuController {
 
         debug!(
             "started fan control with interval {}ms",
-            settings.interval_ms
+            settings.interval_ms.unwrap_or(DEFAULT_FAN_INTERVAL_MS)
         );
 
         Ok(())
@@ -969,11 +972,12 @@ impl GpuController for AmdGpuController {
             fan: FanStats {
                 control_enabled: gpu_config.is_some_and(|config| config.fan_control_enabled),
                 control_mode: fan_settings.map(|settings| settings.mode),
-                static_speed: fan_settings.map(|settings| settings.static_speed),
-                curve: fan_settings.map(|settings| settings.curve.0.clone()),
+                static_speed: fan_settings.and_then(|settings| settings.static_speed),
+                curve: fan_settings
+                    .and_then(|settings| settings.curve.as_ref().map(|curve| curve.0.clone())),
                 spindown_delay_ms: fan_settings.and_then(|settings| settings.spindown_delay_ms),
                 change_threshold: fan_settings.and_then(|settings| settings.change_threshold),
-                temperature_key: fan_settings.map(|settings| settings.temperature_key.clone()),
+                temperature_key: fan_settings.and_then(|settings| settings.temperature_key.clone()),
                 auto_threshold: None,
                 speed_current: self.hw_mon_and_then(HwMon::get_fan_current).or_else(|| {
                     metrics
@@ -1203,8 +1207,11 @@ impl GpuController for AmdGpuController {
                 if let Some(ref settings) = config.fan_control_settings {
                     match settings.mode {
                         lact_schema::FanControlMode::Static => {
+                            let static_speed = settings
+                                .static_speed
+                                .context("Static fan speed not provided")?;
                             let fan_handles = self
-                                .set_static_fan_control(settings.static_speed)
+                                .set_static_fan_control(static_speed)
                                 .await
                                 .context("Failed to set static fan control")?;
 
@@ -1213,12 +1220,14 @@ impl GpuController for AmdGpuController {
                             }
                         }
                         lact_schema::FanControlMode::Curve => {
-                            if settings.curve.0.is_empty() {
+                            let curve =
+                                settings.curve.as_ref().context("Fan curve not provided")?;
+                            if curve.0.is_empty() {
                                 return Err(anyhow!("Cannot use empty fan curve"));
                             }
 
                             if let Some(commit_handle) = self
-                                .start_curve_fan_control(settings.curve.clone(), settings.clone())
+                                .start_curve_fan_control(curve.clone(), settings.clone())
                                 .await
                                 .context("Failed to set curve fan control")?
                             {

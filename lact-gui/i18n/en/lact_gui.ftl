@@ -60,26 +60,28 @@ fan-speed = Fan Speed
 no-fan-detected = No fan detected
 no-sensors-found = No sensors found
 throttling = Throttling
+fan-mode = Fan Mode
+fan-curve-editor = Fan Curve Editor
 auto-page = Automatic
 curve-page = Curve
 static-page = Static
-target-temp = Target temperature (°C)
-acoustic-limit = Acoustic Limit (RPM)
-acoustic-target = Acoustic Target (RPM)
-min-fan-speed = Minimum Fan Speed (%)
+target-temp = Target Temperature
+acoustic-limit = Acoustic Limit
+acoustic-target = Acoustic Target
+min-fan-speed = Minimum Fan Speed
 zero-rpm = Zero RPM
-zero-rpm-stop-temp = Zero RPM stop temperature (°C)
-static-speed = Static Speed (%)
+zero-rpm-stop-temp = Zero RPM Stop Temperature
+static-speed = Static Speed
 reset-button = Reset
 reset-now-button = Reset Now
 default-button = Default
 pmfw-reset-warning = Warning: this resets the fan firmware settings!
 
 temperature-sensor = Temperature Sensor
-spindown-delay = Spindown Delay (ms)
+spindown-delay = Spindown Delay
 spindown-delay-tooltip = How long the GPU needs to remain at a lower temperature value before ramping down the fan
-speed-change-threshold = Speed Change Threshold (°C)
-automatic-mode-threshold = Automatic Mode Threshold (°C)
+speed-change-threshold = Speed Change Threshold
+automatic-mode-threshold = Automatic Mode Threshold
 automatic-mode-threshold-tooltip = Switch fan control to auto mode when the temperature is below this point.
 
     Many Nvidia GPUs only support stopping the fan in the automatic fan control mode, while a custom curve has a limited speed range such as 30-100%.

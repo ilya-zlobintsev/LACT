@@ -406,7 +406,7 @@ impl AsyncComponent for AppModel {
 
         let oc_page =
             OcPage::launch(settings_changed.clone()).forward(sender.input_sender(), |msg| msg);
-        let thermals_page = ThermalsPage::detach_default();
+        let thermals_page = ThermalsPage::detach(settings_changed.clone());
 
         let software_page = SoftwarePage::detach((system_info.clone(), daemon_client.embedded));
 
@@ -1236,7 +1236,12 @@ impl AppModel {
             .context("Could not get gpu config")?
             .unwrap_or_else(GpuConfig::default);
         let oc = self.oc_page.model().serialize(&stored_config);
-        let mut gpu_config = GpuConfig {
+        let thermals = self.thermals_page.model().serialize(&stored_config);
+        let gpu_config = GpuConfig {
+            fan_control_enabled: thermals.fan_control_enabled,
+            fan_control_settings: thermals.fan_control_settings,
+            pmfw_options: thermals.pmfw_options,
+            nvidia_thermal_options: thermals.nvidia_thermal_options,
             power_cap: oc.power.power_cap,
             performance_level: oc.power.performance_level,
             power_mizer_mode: oc.power.power_mizer_mode,
@@ -1245,11 +1250,7 @@ impl AppModel {
             clocks_configuration: oc.clocks_configuration,
             power_states: oc.power_states,
             uma_carveout: oc.uma_carveout,
-            ..stored_config
         };
-
-        // fixme: switch to serialize()
-        self.thermals_page.model().apply_config(&mut gpu_config);
 
         let delay = self
             .daemon_client
