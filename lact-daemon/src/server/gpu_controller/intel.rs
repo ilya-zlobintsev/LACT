@@ -624,14 +624,14 @@ impl IntelGpuController {
         }
 
         let last_point: Option<(&i32, &f32)> = curve.0.iter().last();
-        let points_amount: usize = self.get_hwmon_controllable_points_amount() as usize;
 
-        if let Some(last_point) = last_point
-            && curve.0.len() < points_amount
-        {
-            for (point, index) in std::iter::zip(curve.0.len() + 1..=points_amount, 1..) {
-                self.set_hwmon_fan_curve_point(point as u8, (*last_point.0) + index, *last_point.1)?;
-            }
+        if let Some(last_point) = last_point && curve.0.len() < 2 {
+            // the xe driver needs at least 2 points
+            self.set_hwmon_fan_curve_point(2, (*last_point.0) + 1, *last_point.1)?;
+            self.set_hwmon_fan_curve_point(3, 0, 0.0)?;
+        } else if (curve.0.len() as u8) < self.get_hwmon_controllable_points_amount() {
+            // setting a point's speed and temperature to 0 disables all points after that
+            self.set_hwmon_fan_curve_point((curve.0.len() + 1) as u8, 0, 0.0)?;
         }
 
         Ok(())
