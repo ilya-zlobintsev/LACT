@@ -14,7 +14,6 @@ use amdgpu_sysfs::{gpu_handle::power_profile_mode::PowerProfileModesTable, hw_mo
 use anyhow::{Context, Error, anyhow, bail, ensure};
 use futures::future::LocalBoxFuture;
 use indexmap::IndexMap;
-use lact_schema::FanControlMode::Static;
 use lact_schema::{
     ClocksInfo, ClocksTable, ClockspeedStats, DeviceApiInfo, DeviceFlag, DeviceInfo, DeviceStats,
     DeviceType, DrmInfo, FanControlMode, FanStats, IntelClocksTable, LinkInfo, PowerState,
@@ -555,16 +554,9 @@ impl IntelGpuController {
         Some(points)
     }
 
-    fn get_truncated_hwmon_fan_curve(&self, config: Option<&GpuConfig>) -> Option<FanCurveMap> {
+    fn get_truncated_hwmon_fan_curve(&self) -> Option<FanCurveMap> {
         let mut points: Vec<(i32, f32)> = self.get_hwmon_fan_curve_points()?;
-
-        if self.get_hwmon_fan_control_mode() == Some(Static) {
-            let single_point: [(i32, f32); 1] = [*points.first()?];
-            return Some(single_point.into_iter().collect());
-        }
-
-        points = truncate_effective_curve(points, config);
-
+        points = truncate_effective_curve(points);
         Some(points.into_iter().collect())
     }
 
@@ -875,7 +867,7 @@ impl GpuController for IntelGpuController {
         })
     }
 
-    fn get_stats(&self, gpu_config: Option<&GpuConfig>) -> DeviceStats {
+    fn get_stats(&self, _gpu_config: Option<&GpuConfig>) -> DeviceStats {
         let target_gpu_clockspeed = self.read_freq(FrequencyType::Cur);
         let gpu_clockspeed = self
             .read_freq(FrequencyType::Act)
@@ -908,7 +900,7 @@ impl GpuController for IntelGpuController {
             speed_current: self
                 .read_hwmon_file(&["fan1_input", "fan2_input", "fan3_input"], false)
                 .map(|value| u32::try_from(value).unwrap_or(u32::MAX)),
-            curve: self.get_truncated_hwmon_fan_curve(gpu_config),
+            curve: self.get_truncated_hwmon_fan_curve(),
             static_speed: self.get_hwmon_fan_static_speed(),
             control_mode: self.get_hwmon_fan_control_mode(),
             control_enabled: self.get_hwmon_fan_control_mode().is_some(),
@@ -1027,29 +1019,23 @@ impl GpuController for IntelGpuController {
 #[allow(clippy::float_cmp)]
 fn truncate_effective_curve(
     mut all_points: Vec<(i32, f32)>,
-    config: Option<&GpuConfig>,
 ) -> Vec<(i32, f32)> {
-    let Some(&(_, last_speed)) = all_points.last() else {
-        return all_points;
-    };
-
-    let Some(prev_from_last) = all_points
-        .iter()
-        .rposition(|(_, speed)| *speed != last_speed)
-    else {
-        return all_points;
-    };
-    let mut effective_len = prev_from_last + 2;
-
-    if let Some(config) = config
-        && let Some(fan_settings) = &config.fan_control_settings
-        && !fan_settings.curve.0.is_empty()
-        && fan_settings.curve.0.len() > effective_len
-    {
-        effective_len = fan_settings.curve.0.len();
+    if let Some(first) = all_points.first()
+        && let Some(second) = all_points.get(1)
+        && let Some(third) = all_points.get(2)
+        && first.0 == 1 && second.0 == 2 && first.1 == second.1
+        && third.0 == 0 && third.1 == 0.0 {
+        return vec![*first]
     }
 
-    all_points.truncate(effective_len);
+    while let Some(&(temp, speed)) = all_points.last() {
+        if temp == 0 && speed == 0.0 {
+            all_points.pop();
+        } else {
+            break;
+        }
+    }
+
     all_points
 }
 
@@ -1195,11 +1181,81 @@ drm-engine-capacity-ccs:        4\
                     (50, 0.2),
                     (60, 0.7),
                     (80, 1.0),
-                    (81, 1.0),
-                    (82, 1.0)
-                ],
-                None
-            )
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0)
+                ])
+        );
+
+        assert_eq!(
+            vec![(1, 0.3)],
+            truncate_effective_curve(
+                vec![
+                    (1, 0.3),
+                    (2, 0.3),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                ])
+        );
+
+        assert_eq!(
+            vec![(1, 0.3), (2, 0.4)],
+            truncate_effective_curve(
+                vec![
+                    (1, 0.3),
+                    (2, 0.4),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                ])
+        );
+
+        assert_eq!(
+            vec![(20, 0.3), (21, 0.3)],
+            truncate_effective_curve(
+                vec![
+                    (20, 0.3),
+                    (21, 0.3),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                ])
+        );
+
+        assert_eq!(
+            vec![(20, 0.3), (21, 0.3)],
+            truncate_effective_curve(
+                vec![
+                    (20, 0.3),
+                    (21, 0.3),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                ])
         );
 
         assert_eq!(
@@ -1211,22 +1267,12 @@ drm-engine-capacity-ccs:        4\
                     (60, 0.7),
                     (80, 1.0),
                     (81, 1.0),
-                    (82, 1.0)
-                ],
-                Some(&GpuConfig {
-                    fan_control_settings: Some(FanControlSettings {
-                        curve: FanCurve(BTreeMap::from([
-                            (40, 0.0),
-                            (50, 0.2),
-                            (60, 0.7),
-                            (80, 1.0),
-                            (81, 1.0),
-                        ])),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                })
-            )
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                ])
         );
     }
 }
