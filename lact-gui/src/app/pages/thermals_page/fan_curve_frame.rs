@@ -13,7 +13,9 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 use i18n_embed_fl::fl;
 use indexmap::IndexMap;
-use lact_schema::{FanCurveMap, TemperatureEntry, default_fan_curve};
+use lact_schema::{
+    FanCurveMap, TemperatureEntry, config::DEFAULT_TEMPERATURE_KEY, default_fan_curve,
+};
 use plotters::{
     chart::ChartBuilder,
     prelude::{Circle, EmptyElement, IntoDrawingArea, Text},
@@ -283,7 +285,11 @@ impl relm4::Component for FanCurveFrame {
                 let selected_idx = msg
                     .temperature_key
                     .and_then(|current_key| temp_keys.iter().position(|key| *key == current_key))
-                    .or_else(|| temp_keys.iter().position(|key| key == "edge"))
+                    .or_else(|| {
+                        temp_keys
+                            .iter()
+                            .position(|key| key == DEFAULT_TEMPERATURE_KEY)
+                    })
                     .or(if temp_keys.is_empty() { None } else { Some(0) });
 
                 while self.temp_keys.n_items() > 0 {

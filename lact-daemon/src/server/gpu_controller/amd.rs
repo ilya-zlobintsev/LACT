@@ -27,7 +27,9 @@ use lact_schema::{
     ClockspeedStats, DeviceApiInfo, DeviceFlag, DeviceInfo, DeviceStats, DeviceType, DrmInfo,
     FanControlMode, FanStats, LinkInfo, NvidiaThermalInfo, PmfwInfo, PowerState, PowerStates,
     PowerStats, ProcessList, ProcessUtilizationType, TemperatureEntry, VoltageStats, VramStats,
-    config::{ClocksConfiguration, FanControlSettings, FanCurve, GpuConfig},
+    config::{
+        ClocksConfiguration, DEFAULT_TEMPERATURE_KEY, FanControlSettings, FanCurve, GpuConfig,
+    },
 };
 #[cfg(feature = "display-info")]
 use lact_schema::{DisplayConnector, DisplaysInfo};
@@ -248,7 +250,10 @@ impl AmdGpuController {
                 }
             }
             _ => {
-                let temp_key = settings.temperature_key.as_deref().unwrap_or("edge");
+                let temp_key = settings
+                    .temperature_key
+                    .as_deref()
+                    .unwrap_or(DEFAULT_TEMPERATURE_KEY);
                 if !temps.contains_key(temp_key) {
                     return Err(anyhow!(
                         "Sensor with name {temp_key} not found, available sensors: {}",
@@ -284,7 +289,7 @@ impl AmdGpuController {
 
             let temp_key = settings
                 .temperature_key
-                .unwrap_or_else(|| "edge".to_owned());
+                .unwrap_or_else(|| DEFAULT_TEMPERATURE_KEY.to_owned());
             let interval = Duration::from_millis(settings.interval_ms);
             let spindown_delay = Duration::from_millis(settings.spindown_delay_ms.unwrap_or(0));
             #[allow(clippy::cast_precision_loss)]

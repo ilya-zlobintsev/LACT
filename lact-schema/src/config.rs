@@ -236,6 +236,8 @@ impl Default for FanControlSettings {
     }
 }
 
+pub const DEFAULT_TEMPERATURE_KEY: &str = "edge";
+
 pub fn default_fan_static_speed() -> f32 {
     0.5
 }
