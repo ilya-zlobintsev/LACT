@@ -562,7 +562,7 @@ mod tests {
                     fan_control_enabled: true,
                     fan_control_settings: Some(FanControlSettings {
                         curve: FanCurve::default(),
-                        temperature_key: "edge".to_owned(),
+                        temperature_key: Some("edge".to_owned()),
                         interval_ms: 500,
                         mode: FanControlMode::Curve,
                         static_speed: 0.5,
@@ -579,6 +579,22 @@ mod tests {
         let data = serde_norway::to_string(&config).unwrap();
         let deserialized_config: Config = serde_norway::from_str(&data).unwrap();
         assert_eq!(config, deserialized_config);
+    }
+
+    #[test]
+    fn serde_yaml_omits_default_temperature_key() {
+        let gpu_config = GpuConfig {
+            fan_control_enabled: true,
+            fan_control_settings: Some(FanControlSettings::default()),
+            ..Default::default()
+        };
+        let yaml = serde_norway::to_string(&gpu_config).unwrap();
+        assert!(
+            !yaml.contains("temperature_key"),
+            "unexpected temperature_key in YAML:\n{yaml}"
+        );
+        let round_trip: GpuConfig = serde_norway::from_str(&yaml).unwrap();
+        assert_eq!(gpu_config, round_trip);
     }
 
     #[test]
