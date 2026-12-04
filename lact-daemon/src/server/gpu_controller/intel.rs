@@ -602,7 +602,7 @@ impl IntelGpuController {
         self.count_hwmon_files("fan", "_input") as u8
     }
 
-    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+    #[allow(clippy::cast_possible_truncation)]
     fn apply_fan_curve(&self, curve: &FanCurve) -> Result<(), Error> {
         ensure!(
             self.has_fan_control(),
@@ -619,23 +619,8 @@ impl IntelGpuController {
                 .context("Could not enable manual fan control")?;
         }
 
-        for (i, (temperature, speed)) in curve.0.iter().enumerate() {
-            let point = i + 1;
-            let pwm = (*speed * 255.0) as u8;
-            let temp = *temperature * 1000;
-
-            for fan_index in 1..=fans {
-                self.write_hwmon_file(
-                    &[&format!("pwm{fan_index}_auto_point{point}_temp")],
-                    &temp.to_string(),
-                )
-                .context("Could not set the temperature for a point in the curve")?;
-                self.write_hwmon_file(
-                    &[&format!("pwm{fan_index}_auto_point{point}_pwm")],
-                    &pwm.to_string(),
-                )
-                .context("Could not set the RPM for a point in the curve")?;
-            }
+        for (point, (temperature, speed)) in curve.0.iter().enumerate() {
+            self.set_hwmon_fan_curve_point((point + 1) as u8, *temperature, *speed)?;
         }
 
         let last_point: Option<(&i32, &f32)> = curve.0.iter().last();
@@ -645,22 +630,43 @@ impl IntelGpuController {
             && curve.0.len() < points_amount
         {
             for (point, index) in std::iter::zip(curve.0.len() + 1..=points_amount, 1..) {
-                let pwm = (*last_point.1 * 255.0) as u8;
-                let temp = (f64::from(*last_point.0) * 1000.0) as i32 + (index * 1000); //it looks like the xe driver does not accept points with the same temperature or less than 1C apart, so we make the points be 1C from each other
-
-                for fan_index in 1..=fans {
-                    self.write_hwmon_file(
-                        &[&format!("pwm{fan_index}_auto_point{point}_temp")],
-                        &temp.to_string(),
-                    )
-                    .context("Could not set the temperature for a point in the curve")?;
-                    self.write_hwmon_file(
-                        &[&format!("pwm{fan_index}_auto_point{point}_pwm")],
-                        &pwm.to_string(),
-                    )
-                    .context("Could not set the RPM for a point in the curve")?;
-                }
+                self.set_hwmon_fan_curve_point(point as u8, (*last_point.0) + index, *last_point.1)?;
             }
+        }
+
+        Ok(())
+    }
+
+    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+    fn set_hwmon_fan_curve_point(&self, point: u8, temperature: i32, speed: f32) -> Result<(), Error> {
+        if point < 1 {
+            bail!("The point must be higher than 0");
+        }
+        if temperature < 0 {
+            bail!("The temperature can not be negative");
+        }
+        if speed < 0.0 {
+            bail!("The speed can not be negative");
+        }
+
+        let temp: u32 = (temperature * 1000) as u32;
+        let pwm: u8 = (speed * 255.0) as u8;
+
+        let fans: u8 = self.get_hwmon_fans_amount();
+
+        for fan_index in 1..=fans {
+            debug!("Writing speed {}, temperature {}, to fan index {}, curve point {}", pwm, temp, fan_index, point);
+
+            self.write_hwmon_file(
+                &[&format!("pwm{fan_index}_auto_point{point}_temp")],
+                &temp.to_string(),
+            )
+                .context("Could not set the temperature for a point in the curve")?;
+            self.write_hwmon_file(
+                &[&format!("pwm{fan_index}_auto_point{point}_pwm")],
+                &pwm.to_string(),
+            )
+                .context("Could not set the RPM for a point in the curve")?;
         }
 
         Ok(())
