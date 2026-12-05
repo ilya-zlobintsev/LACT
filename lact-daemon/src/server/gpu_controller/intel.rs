@@ -831,10 +831,16 @@ impl GpuController for IntelGpuController {
                 if let Some(ref settings) = config.fan_control_settings {
                     match settings.mode {
                         lact_schema::FanControlMode::Static => {
-                            self.set_fans_static_speed(settings.static_speed)?;
+                            self.set_fans_static_speed(
+                                settings
+                                    .static_speed
+                                    .context("Static fan speed not provided")?,
+                            )?;
                         }
                         lact_schema::FanControlMode::Curve => {
-                            self.apply_fan_curve(&settings.curve)?;
+                            self.apply_fan_curve(
+                                settings.curve.as_ref().context("Fan curve not provided")?,
+                            )?;
                         }
                     }
                 }
@@ -1020,10 +1026,11 @@ fn truncate_effective_curve(
 
     if let Some(config) = config
         && let Some(fan_settings) = &config.fan_control_settings
-        && !fan_settings.curve.0.is_empty()
-        && fan_settings.curve.0.len() > effective_len
+        && let Some(curve) = &fan_settings.curve
+        && !curve.0.is_empty()
+        && curve.0.len() > effective_len
     {
-        effective_len = fan_settings.curve.0.len();
+        effective_len = curve.0.len();
     }
 
     all_points.truncate(effective_len);
@@ -1192,13 +1199,13 @@ drm-engine-capacity-ccs:        4\
                 ],
                 Some(&GpuConfig {
                     fan_control_settings: Some(FanControlSettings {
-                        curve: FanCurve(BTreeMap::from([
+                        curve: Some(FanCurve(BTreeMap::from([
                             (40, 0.0),
                             (50, 0.2),
                             (60, 0.7),
                             (80, 1.0),
                             (81, 1.0),
-                        ])),
+                        ]))),
                         ..Default::default()
                     }),
                     ..Default::default()
