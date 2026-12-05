@@ -27,7 +27,9 @@ use lact_schema::{
     ClockspeedStats, DeviceApiInfo, DeviceFlag, DeviceInfo, DeviceStats, DeviceType, DrmInfo,
     FanControlMode, FanStats, LinkInfo, NvidiaThermalInfo, PmfwInfo, PowerState, PowerStates,
     PowerStats, ProcessList, ProcessUtilizationType, TemperatureEntry, VoltageStats, VramStats,
-    config::{ClocksConfiguration, FanControlSettings, FanCurve, GpuConfig},
+    config::{
+        ClocksConfiguration, DEFAULT_TEMPERATURE_KEY, FanControlSettings, FanCurve, GpuConfig,
+    },
 };
 #[cfg(feature = "display-info")]
 use lact_schema::{DisplayConnector, DisplaysInfo};
@@ -237,20 +239,23 @@ impl AmdGpuController {
             .cloned()
             .context("This GPU has no monitor")?;
 
-        let temp_key = settings
-            .temperature_key
-            .unwrap_or_else(|| "edge".to_owned());
         let interval_ms = settings.interval_ms.unwrap_or(DEFAULT_FAN_INTERVAL_MS);
         let temps = hw_mon.get_temps();
         match temps.len() {
             0 => return Err(anyhow!("GPU has no temperature reporting")),
             1 => {
-                warn!(
-                    "GPU has only one temperature sensor, 'temperature_key' setting will be ignored"
-                );
+                if settings.temperature_key.is_some() {
+                    warn!(
+                        "GPU has only one temperature sensor, 'temperature_key' setting will be ignored"
+                    );
+                }
             }
             _ => {
-                if !temps.contains_key(&temp_key) {
+                let temp_key = settings
+                    .temperature_key
+                    .as_deref()
+                    .unwrap_or(DEFAULT_TEMPERATURE_KEY);
+                if !temps.contains_key(temp_key) {
                     return Err(anyhow!(
                         "Sensor with name {temp_key} not found, available sensors: {}",
                         temps
@@ -283,6 +288,9 @@ impl AmdGpuController {
             // If the fan speed could was able to be set at least once
             let mut control_available = false;
 
+            let temp_key = settings
+                .temperature_key
+                .unwrap_or_else(|| DEFAULT_TEMPERATURE_KEY.to_owned());
             let interval = Duration::from_millis(interval_ms);
             let spindown_delay = Duration::from_millis(settings.spindown_delay_ms.unwrap_or(0));
             #[allow(clippy::cast_precision_loss)]

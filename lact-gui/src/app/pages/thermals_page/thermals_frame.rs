@@ -22,7 +22,9 @@ use i18n_embed_fl::fl;
 use lact_schema::{
     DeviceFlag, DeviceInfo, DeviceStats, FanControlMode, FanCurveMap, NvidiaThermalOptions,
     PmfwOptions,
-    config::{FanControlSettings, FanCurve, GpuConfig, default_fan_static_speed},
+    config::{
+        DEFAULT_TEMPERATURE_KEY, FanControlSettings, FanCurve, GpuConfig, default_fan_static_speed,
+    },
 };
 use relm4::{ComponentParts, ComponentSender, WidgetTemplate, css, factory::FactoryHashMap};
 use std::{collections::HashSet, sync::Arc};
@@ -301,7 +303,9 @@ impl relm4::Component for ThermalsFrame {
                                             self.temp_keys.iter().position(|key| key == current)
                                         })
                                         .or_else(|| {
-                                            self.temp_keys.iter().position(|key| key == "edge")
+                                            self.temp_keys
+                                                .iter()
+                                                .position(|key| key == DEFAULT_TEMPERATURE_KEY)
                                         })
                                         .or(Some(0))
                                         .map(|index| index as u32),
