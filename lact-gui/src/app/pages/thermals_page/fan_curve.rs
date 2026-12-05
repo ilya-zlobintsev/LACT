@@ -88,6 +88,7 @@ impl relm4::Component for FanCurveEditor {
     type CommandOutput = ();
 
     view! {
+        #[root]
         adw::Window {
             set_application: Some(&relm4::main_application()),
             set_hide_on_close: true,
@@ -96,88 +97,89 @@ impl relm4::Component for FanCurveEditor {
 
             adw::ToolbarView {
                 add_top_bar = &adw::HeaderBar {},
+                set_content: Some(&content),
+            },
+        },
 
-                #[wrap(Some)]
-                set_content = &gtk::Box {
-                    set_orientation: gtk::Orientation::Vertical,
-                    set_margin_all: 15,
+        #[name = "content"]
+        gtk::Box {
+            set_orientation: gtk::Orientation::Vertical,
+            set_margin_all: 15,
+            set_spacing: 10,
+
+            #[name = "drawing_area"]
+            gtk::DrawingArea {
+                set_expand: true,
+                set_draw_func[chart = model.chart.clone()] => move |_, ctx, width, height| {
+                    chart.draw_chart(ctx, width, height, PlotColorScheme::current());
+                },
+
+                add_controller = gtk::GestureClick {
+                    connect_pressed[sender] => move |_, _, x, y| {
+                        sender.input(FanCurveEditorMsg::DragStart);
+                        sender.input(FanCurveEditorMsg::DragUpdate(x, y));
+                    },
+                    connect_released[sender] => move |_, _, _x, _y| {
+                        sender.input(FanCurveEditorMsg::DragEnd);
+                    },
+                },
+
+                add_controller = gtk::EventControllerMotion {
+                    connect_motion[sender] => move |_, x, y| {
+                        sender.input(FanCurveEditorMsg::DragUpdate(x, y));
+                    },
+                },
+
+                #[watch]
+                set_cursor: if model.chart.is_dragging.get() {
+                    gdk::Cursor::from_name("move", None)
+                } else {
+                    None
+                }.as_ref(),
+            },
+
+            gtk::Box {
+                set_orientation: gtk::Orientation::Horizontal,
+                set_spacing: 10,
+
+                gtk::Button {
+                    set_icon_name: "list-add-symbolic",
+                    connect_clicked => FanCurveEditorMsg::AddPoint,
+                    #[watch]
+                    set_visible: !model.hw_based_fan_curve,
+                },
+
+                gtk::Button {
+                    set_icon_name: "list-remove-symbolic",
+                    connect_clicked => FanCurveEditorMsg::RemovePoint,
+                    #[watch]
+                    set_visible: !model.hw_based_fan_curve,
+                    #[watch]
+                    set_sensitive: model.chart.data.borrow().len() > 1,
+                },
+
+                gtk::Box {
+                    set_orientation: gtk::Orientation::Horizontal,
                     set_spacing: 10,
+                    set_halign: gtk::Align::End,
+                    set_hexpand: true,
 
-                    #[name = "drawing_area"]
-                    gtk::DrawingArea {
-                        set_expand: true,
-                        set_draw_func[chart = model.chart.clone()] => move |_, ctx, width, height| {
-                            chart.draw_chart(ctx, width, height, PlotColorScheme::current());
-                        },
-
-                        add_controller = gtk::GestureClick {
-                            connect_pressed[sender] => move |_, _, x, y| {
-                                sender.input(FanCurveEditorMsg::DragStart);
-                                sender.input(FanCurveEditorMsg::DragUpdate(x, y));
-                            },
-                            connect_released[sender] => move |_, _, _x, _y| {
-                                sender.input(FanCurveEditorMsg::DragEnd);
-                            },
-                        },
-
-                        add_controller = gtk::EventControllerMotion {
-                            connect_motion[sender] => move |_, x, y| {
-                                sender.input(FanCurveEditorMsg::DragUpdate(x, y));
-                            },
-                        },
-
+                    gtk::Button {
+                        set_label: &fl!(I18N, "default-button"),
+                        add_css_class: css::DESTRUCTIVE_ACTION,
+                        set_valign: gtk::Align::Center,
                         #[watch]
-                        set_cursor: if model.chart.is_dragging.get() {
-                            gdk::Cursor::from_name("move", None)
-                        } else {
-                            None
-                        }.as_ref(),
+                        set_sensitive: *model.chart.data.borrow() != model.default_curve_points(),
+                        connect_clicked => FanCurveEditorMsg::DefaultCurve,
                     },
 
-                    gtk::Box {
-                        set_orientation: gtk::Orientation::Horizontal,
-                        set_spacing: 10,
-
-                        gtk::Button {
-                            set_icon_name: "list-add-symbolic",
-                            connect_clicked => FanCurveEditorMsg::AddPoint,
-                            #[watch]
-                            set_visible: !model.hw_based_fan_curve,
-                        },
-
-                        gtk::Button {
-                            set_icon_name: "list-remove-symbolic",
-                            connect_clicked => FanCurveEditorMsg::RemovePoint,
-                            #[watch]
-                            set_visible: !model.hw_based_fan_curve,
-                            #[watch]
-                            set_sensitive: model.chart.data.borrow().len() > 1,
-                        },
-
-                        gtk::Box {
-                            set_orientation: gtk::Orientation::Horizontal,
-                            set_spacing: 10,
-                            set_halign: gtk::Align::End,
-                            set_hexpand: true,
-
-                            gtk::Button {
-                                set_label: &fl!(I18N, "default-button"),
-                                add_css_class: css::DESTRUCTIVE_ACTION,
-                                set_valign: gtk::Align::Center,
-                                #[watch]
-                                set_sensitive: *model.chart.data.borrow() != model.default_curve_points(),
-                                connect_clicked => FanCurveEditorMsg::DefaultCurve,
-                            },
-
-                            gtk::Button {
-                                set_label: &fl!(I18N, "apply-button"),
-                                add_binding: (&model.global_settings_changed, "sensitive"),
-                                add_css_class: css::SUGGESTED_ACTION,
-                                set_valign: gtk::Align::Center,
-                                connect_clicked => move |_| {
-                                    APP_BROKER.send(AppMsg::ApplyChanges);
-                                },
-                            },
+                    gtk::Button {
+                        set_label: &fl!(I18N, "apply-button"),
+                        add_binding: (&model.global_settings_changed, "sensitive"),
+                        add_css_class: css::SUGGESTED_ACTION,
+                        set_valign: gtk::Align::Center,
+                        connect_clicked => move |_| {
+                            APP_BROKER.send(AppMsg::ApplyChanges);
                         },
                     },
                 },
@@ -229,13 +231,13 @@ impl relm4::Component for FanCurveEditor {
             FanCurveEditorMsg::Hide => {
                 root.set_visible(false);
             }
-            FanCurveEditorMsg::Setup(setup) => {
+            FanCurveEditorMsg::Setup(msg) => {
                 *self.chart.data.borrow_mut() =
-                    normalize_fan_curve(setup.curve, &setup.temperature_range, &setup.speed_range)
+                    normalize_fan_curve(msg.curve, &msg.temperature_range, &msg.speed_range)
                         .collect();
-                *self.chart.speed_range.borrow_mut() = setup.speed_range;
-                *self.chart.temperature_range.borrow_mut() = setup.temperature_range;
-                self.hw_based_fan_curve = setup.hw_based;
+                *self.chart.speed_range.borrow_mut() = msg.speed_range;
+                *self.chart.temperature_range.borrow_mut() = msg.temperature_range;
+                self.hw_based_fan_curve = msg.hw_based;
 
                 widgets.drawing_area.queue_draw();
             }
@@ -268,25 +270,27 @@ impl relm4::Component for FanCurveEditor {
                 );
             }
             FanCurveEditorMsg::RemovePoint => {
-                if self.chart.data.borrow().len() > 1 {
-                    self.edit_curve(
-                        |curve| {
-                            curve.pop();
-                        },
-                        widgets,
-                    );
+                if self.chart.data.borrow().len() <= 1 {
+                    return;
                 }
+                self.edit_curve(
+                    |curve| {
+                        curve.pop();
+                    },
+                    widgets,
+                );
             }
             FanCurveEditorMsg::DefaultCurve => {
                 let default_points = self.default_curve_points();
-                if *self.chart.data.borrow() != default_points {
-                    self.edit_curve(
-                        |curve| {
-                            *curve = default_points;
-                        },
-                        widgets,
-                    );
+                if *self.chart.data.borrow() == default_points {
+                    return;
                 }
+                self.edit_curve(
+                    |curve| {
+                        *curve = default_points;
+                    },
+                    widgets,
+                );
             }
         }
         self.update_view(widgets, sender);
