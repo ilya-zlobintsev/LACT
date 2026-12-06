@@ -470,9 +470,7 @@ impl ThermalsPage {
                         fan_settings.auto_threshold = Some(threshold);
                     }
 
-                    if let Some(temp_key) = fan_curve_model.temperature_key() {
-                        fan_settings.temperature_key = temp_key;
-                    }
+                    fan_settings.temperature_key = fan_curve_model.temperature_key();
                 }
                 FanControlMode::Static => {
                     fan_settings.mode = FanControlMode::Static;

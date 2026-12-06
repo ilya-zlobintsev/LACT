@@ -273,7 +273,7 @@ mod tests {
         let stats = DeviceStats {
             temps: IndexMap::from([
                 (
-                    "junction".to_string(),
+                    "junction".into(),
                     TemperatureEntry {
                         value: Temperature {
                             crit: None,
@@ -285,7 +285,7 @@ mod tests {
                     },
                 ),
                 (
-                    "edge".to_string(),
+                    "edge".into(),
                     TemperatureEntry {
                         value: Temperature {
                             crit: None,
