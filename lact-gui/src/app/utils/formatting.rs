@@ -1,7 +1,7 @@
 use std::fmt;
 
 use i18n_embed_fl::fl;
-use lact_schema::DeviceStats;
+use lact_schema::{DeviceStats, TemperatureKey};
 
 use crate::I18N;
 
@@ -104,8 +104,9 @@ pub fn fmt_temperature_text(stats: &DeviceStats) -> (Vec<String>, Vec<String>) {
     let mut primary = Vec::new();
     let mut secondary = Vec::new();
 
-    for (label, entry) in &stats.temps {
+    for (key, entry) in &stats.temps {
         if let Some(current) = entry.value.current {
+            let label = human_temperature_key(key);
             let text = format!("{label}: {}°C", Mono::float(current, 0));
             if all_primary || entry.primary {
                 primary.push(text);
@@ -179,6 +180,15 @@ pub fn fmt_human_bytes(bytes: u64, unit: Option<ByteUnit>) -> String {
 
     let size_str = format!("{:.1}", size).trim_end_matches(".0").to_string();
     format!("{} {}", size_str, unit.label())
+}
+
+pub fn human_temperature_key(key: &TemperatureKey) -> String {
+    match key {
+        TemperatureKey::Edge => "GPU Core".to_owned(),
+        TemperatureKey::Junction => "GPU Hotspot".to_owned(),
+        TemperatureKey::Mem => "VRAM".to_owned(),
+        TemperatureKey::Other(other) => other.clone(),
+    }
 }
 
 #[cfg(test)]
