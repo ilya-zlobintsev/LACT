@@ -16,6 +16,5 @@ l1-cache-per-cu = מטמון L1 (לכל יחידת עיבוד)
 l2-cache = מטמון L2
 l3-cache = מטמון L3
 cpu-vram = זיכרון וירטואלי (VRAM) שנגיש למעבד
-pcie-speed = מהירות קישור PCIe
 enabled = פעיל
 disabled = כבוי

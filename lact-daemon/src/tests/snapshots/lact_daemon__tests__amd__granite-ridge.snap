@@ -128,6 +128,7 @@ expression: device_info
       }
     },
     "vbios_version": "102-RAPHAEL-008",
+    "vram_size": 536870912,
     "vulkan_instances": [
       {
         "api_version": "1.4.354",
@@ -1217,6 +1218,7 @@ expression: device_info
     ]
   },
   "stats": {
+    "active_pcie_link_speed": "16.0 GT/s PCIe",
     "active_power_states": {
       "core": {
         "Index": 2

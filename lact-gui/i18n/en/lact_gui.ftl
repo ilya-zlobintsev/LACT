@@ -11,6 +11,7 @@ oc-page = Overclocking
 thermals-page = Thermals
 software-page = Software Info
 displays-page = Display Info
+process-monitor-page = Process Monitor
 detach-page = Detach {$page}
 page-detached = This page is open in another window.
 show-page-window = Focus Window
@@ -50,6 +51,7 @@ nvidia-cache-desc = {$size} L{$level}
 cache-data = Data
 cache-instruction = Data
 cache-cpu = CPU
+pcie-speed = PCIe Link Speed
 
 monitoring-section = Monitoring
 thresholds-section = Thresholds &amp; Limits
@@ -158,7 +160,6 @@ missing-stat = N/A
 vram-usage = VRAM Usage:
 gtt-usage = GTT Usage:
 
-igpu-section = Integrated Graphics
 uma-carveout = UMA Carveout Size
 uma-carveout-caption = Amount of memory reserved as dedicated VRAM. Requires a reboot to take effect.
 
@@ -234,7 +235,6 @@ enable-pstate-config = P-State Configuration
 
 menu = Menu
 show-historical-charts = Show Graphs
-show-process-monitor = Show Process Monitor
 generate-debug-snapshot = Generate Debug Snapshot
 dump-vbios = Dump VBIOS
 reset-all-config = Reset All Configuration
