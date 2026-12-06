@@ -363,13 +363,32 @@ impl RenderRequest {
                 .map(|value| value.as_str())
                 .collect();
 
-            let text = format!(
+            let mut text = format!(
                 "Throttling: {}",
                 names.into_iter().collect::<Vec<_>>().join(",")
-            )
-            .into();
+            );
+            // A band covers whole sample intervals; the driver's counters say how long
+            // clocks were actually limited.
+            let limited: Vec<String> = data_guard
+                .all_stats()
+                .iter()
+                .filter_map(|(stat, points)| {
+                    let StatType::ThrottleTime(name) = stat else {
+                        return None;
+                    };
+                    let limited_ms: f64 = points
+                        .windows(2)
+                        .map(|pair| pair[1].1 / 100.0 * (pair[1].0 - pair[0].0) as f64)
+                        .sum();
+                    Some(format!("{name} {:.2} s", limited_ms / 1000.0))
+                })
+                .collect();
+            if !limited.is_empty() {
+                write!(text, " (limited: {})", limited.join(", ")).unwrap();
+            }
+
             legend_entries.push(LegendLabel {
-                text,
+                text: text.into(),
                 color: throttling_color,
             });
         }
