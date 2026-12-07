@@ -552,9 +552,9 @@ impl IntelGpuController {
         Some(points)
     }
 
-    fn get_truncated_hwmon_fan_curve(&self) -> Option<FanCurveMap> {
+    fn get_truncated_hwmon_fan_curve(&self, gpu_config: Option<&GpuConfig>) -> Option<FanCurveMap> {
         let mut points: Vec<(i32, f32)> = self.get_hwmon_fan_curve_points()?;
-        points = truncate_effective_curve(points);
+        points = truncate_effective_curve(points, gpu_config);
         Some(points.into_iter().collect())
     }
 
@@ -875,7 +875,7 @@ impl GpuController for IntelGpuController {
         })
     }
 
-    fn get_stats(&self, _gpu_config: Option<&GpuConfig>) -> DeviceStats {
+    fn get_stats(&self, gpu_config: Option<&GpuConfig>) -> DeviceStats {
         let target_gpu_clockspeed = self.read_freq(FrequencyType::Cur);
         let gpu_clockspeed = self
             .read_freq(FrequencyType::Act)
@@ -908,7 +908,7 @@ impl GpuController for IntelGpuController {
             speed_current: self
                 .read_hwmon_file(&["fan1_input", "fan2_input", "fan3_input"], false)
                 .map(|value| u32::try_from(value).unwrap_or(u32::MAX)),
-            curve: self.get_truncated_hwmon_fan_curve(),
+            curve: self.get_truncated_hwmon_fan_curve(gpu_config),
             static_speed: self.get_hwmon_fan_static_speed(),
             control_mode: self.get_hwmon_fan_control_mode(),
             control_enabled: self.get_hwmon_fan_control_mode().is_some(),
@@ -1025,7 +1025,10 @@ impl GpuController for IntelGpuController {
 }
 
 #[allow(clippy::float_cmp)]
-fn truncate_effective_curve(mut all_points: Vec<(i32, f32)>) -> Vec<(i32, f32)> {
+fn truncate_effective_curve(
+    mut all_points: Vec<(i32, f32)>,
+    gpu_config: Option<&GpuConfig>,
+) -> Vec<(i32, f32)> {
     if let Some(first) = all_points.first()
         && let Some(second) = all_points.get(1)
         && let Some(third) = all_points.get(2)
@@ -1044,6 +1047,21 @@ fn truncate_effective_curve(mut all_points: Vec<(i32, f32)>) -> Vec<(i32, f32)> 
         } else {
             break;
         }
+    }
+
+    if let Some(first) = all_points.first()
+        && let Some(second) = all_points.get(1)
+        && all_points.get(2).is_none() //only 2 points
+        && let Some(config) = gpu_config
+        && let Some(fan_settings) = &config.fan_control_settings
+        && let Some(first_user) = fan_settings.curve.0.get(&first.0) //if the user does not have that temp, then the config is out of sync
+        && !fan_settings.curve.0.contains_key(&second.0) //user configured only 1 point
+        && second.0 - first.0 == 1 //same temp in practice
+        && first.1 == second.1 //same speed
+        && (*first_user - first.1).abs() <= 0.01
+    //the hwmon pwm and the user speed is the same
+    {
+        return vec![*first];
     }
 
     all_points
@@ -1185,98 +1203,129 @@ drm-engine-capacity-ccs:        4\
     fn truncate_fan_curve() {
         assert_eq!(
             vec![(40, 0.0), (50, 0.2), (60, 0.7), (80, 1.0)],
-            truncate_effective_curve(vec![
-                (40, 0.0),
-                (50, 0.2),
-                (60, 0.7),
-                (80, 1.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0)
-            ])
+            truncate_effective_curve(
+                vec![
+                    (40, 0.0),
+                    (50, 0.2),
+                    (60, 0.7),
+                    (80, 1.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0)
+                ],
+                Some(&GpuConfig {
+                    fan_control_settings: Some(FanControlSettings {
+                        curve: FanCurve([(40, 0.0), (50, 0.2), (60, 0.7), (80, 1.0)].into()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+            )
         );
 
         assert_eq!(
             vec![(1, 0.3)],
-            truncate_effective_curve(vec![
-                (1, 0.3),
-                (2, 0.3),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-            ])
+            truncate_effective_curve(
+                vec![
+                    (1, 0.3),
+                    (2, 0.3),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                ],
+                Some(&GpuConfig {
+                    fan_control_settings: Some(FanControlSettings {
+                        curve: FanCurve([(30, 0.3)].into()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+            )
         );
 
         assert_eq!(
             vec![(1, 0.3), (2, 0.4)],
-            truncate_effective_curve(vec![
-                (1, 0.3),
-                (2, 0.4),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-            ])
+            truncate_effective_curve(
+                vec![
+                    (1, 0.3),
+                    (2, 0.4),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                ],
+                Some(&GpuConfig {
+                    fan_control_settings: Some(FanControlSettings {
+                        curve: FanCurve([(1, 0.3), (2, 0.4)].into()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+            )
         );
 
         assert_eq!(
             vec![(20, 0.3), (21, 0.3)],
-            truncate_effective_curve(vec![
-                (20, 0.3),
-                (21, 0.3),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-            ])
-        );
-
-        assert_eq!(
-            vec![(20, 0.3), (21, 0.3)],
-            truncate_effective_curve(vec![
-                (20, 0.3),
-                (21, 0.3),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-            ])
+            truncate_effective_curve(
+                vec![
+                    (20, 0.3),
+                    (21, 0.3),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                ],
+                Some(&GpuConfig {
+                    fan_control_settings: Some(FanControlSettings {
+                        curve: FanCurve([(20, 0.3), (21, 0.3)].into()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+            )
         );
 
         assert_eq!(
             vec![(40, 0.0), (50, 0.2), (60, 0.7), (80, 1.0), (81, 1.0)],
-            truncate_effective_curve(vec![
-                (40, 0.0),
-                (50, 0.2),
-                (60, 0.7),
-                (80, 1.0),
-                (81, 1.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-            ])
+            truncate_effective_curve(
+                vec![
+                    (40, 0.0),
+                    (50, 0.2),
+                    (60, 0.7),
+                    (80, 1.0),
+                    (81, 1.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                ],
+                Some(&GpuConfig {
+                    fan_control_settings: Some(FanControlSettings {
+                        curve: FanCurve(
+                            [(40, 0.0), (50, 0.2), (60, 0.7), (80, 1.0), (81, 1.0)].into()
+                        ),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+            )
         );
     }
 }
