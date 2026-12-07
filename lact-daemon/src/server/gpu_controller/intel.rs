@@ -280,21 +280,19 @@ impl IntelGpuController {
     // copied from read_hwmon_files
     fn count_hwmon_files(&self, prefix: &str, suffix: &str) -> u32 {
         let mut files: u32 = 0;
-        self.hwmon_path
-            .as_ref()
-            .and_then(|hwmon_path| {
-                let entries = fs::read_dir(hwmon_path).ok()?;
-                for entry in entries.flatten() {
-                    if let Some(name) = entry.file_name().to_str()
-                        && let Some(_infix) = name
+        self.hwmon_path.as_ref().and_then(|hwmon_path| {
+            let entries = fs::read_dir(hwmon_path).ok()?;
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str()
+                    && let Some(_infix) = name
                         .strip_prefix(prefix)
                         .and_then(|name| name.strip_suffix(suffix))
-                    {
-                        files += 1;
-                    }
+                {
+                    files += 1;
                 }
-                Some(hwmon_path)
-            });
+            }
+            Some(hwmon_path)
+        });
         files
     }
 
@@ -617,7 +615,9 @@ impl IntelGpuController {
 
         let last_point: Option<(&i32, &f32)> = curve.0.iter().last();
 
-        if let Some(last_point) = last_point && curve.0.len() < 2 {
+        if let Some(last_point) = last_point
+            && curve.0.len() < 2
+        {
             // the xe driver needs at least 2 points
             self.set_hwmon_fan_curve_point(2, (*last_point.0) + 1, *last_point.1)?;
             self.set_hwmon_fan_curve_point(3, 0, 0.0)?;
@@ -630,7 +630,12 @@ impl IntelGpuController {
     }
 
     #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-    fn set_hwmon_fan_curve_point(&self, point: u8, temperature: i32, speed: f32) -> Result<(), Error> {
+    fn set_hwmon_fan_curve_point(
+        &self,
+        point: u8,
+        temperature: i32,
+        speed: f32,
+    ) -> Result<(), Error> {
         if point < 1 {
             bail!("The point must be higher than 0");
         }
@@ -647,18 +652,21 @@ impl IntelGpuController {
         let fans: u8 = self.get_hwmon_fans_amount();
 
         for fan_index in 1..=fans {
-            debug!("Writing speed {}, temperature {}, to fan index {}, curve point {}", pwm, temp, fan_index, point);
+            debug!(
+                "Writing speed {}, temperature {}, to fan index {}, curve point {}",
+                pwm, temp, fan_index, point
+            );
 
             self.write_hwmon_file(
                 &[&format!("pwm{fan_index}_auto_point{point}_temp")],
                 &temp.to_string(),
             )
-                .context("Could not set the temperature for a point in the curve")?;
+            .context("Could not set the temperature for a point in the curve")?;
             self.write_hwmon_file(
                 &[&format!("pwm{fan_index}_auto_point{point}_pwm")],
                 &pwm.to_string(),
             )
-                .context("Could not set the RPM for a point in the curve")?;
+            .context("Could not set the RPM for a point in the curve")?;
         }
 
         Ok(())
@@ -1017,15 +1025,17 @@ impl GpuController for IntelGpuController {
 }
 
 #[allow(clippy::float_cmp)]
-fn truncate_effective_curve(
-    mut all_points: Vec<(i32, f32)>,
-) -> Vec<(i32, f32)> {
+fn truncate_effective_curve(mut all_points: Vec<(i32, f32)>) -> Vec<(i32, f32)> {
     if let Some(first) = all_points.first()
         && let Some(second) = all_points.get(1)
         && let Some(third) = all_points.get(2)
-        && first.0 == 1 && second.0 == 2 && first.1 == second.1
-        && third.0 == 0 && third.1 == 0.0 {
-        return vec![*first]
+        && first.0 == 1
+        && second.0 == 2
+        && first.1 == second.1
+        && third.0 == 0
+        && third.1 == 0.0
+    {
+        return vec![*first];
     }
 
     while let Some(&(temp, speed)) = all_points.last() {
@@ -1175,104 +1185,98 @@ drm-engine-capacity-ccs:        4\
     fn truncate_fan_curve() {
         assert_eq!(
             vec![(40, 0.0), (50, 0.2), (60, 0.7), (80, 1.0)],
-            truncate_effective_curve(
-                vec![
-                    (40, 0.0),
-                    (50, 0.2),
-                    (60, 0.7),
-                    (80, 1.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0)
-                ])
+            truncate_effective_curve(vec![
+                (40, 0.0),
+                (50, 0.2),
+                (60, 0.7),
+                (80, 1.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0)
+            ])
         );
 
         assert_eq!(
             vec![(1, 0.3)],
-            truncate_effective_curve(
-                vec![
-                    (1, 0.3),
-                    (2, 0.3),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                ])
+            truncate_effective_curve(vec![
+                (1, 0.3),
+                (2, 0.3),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+            ])
         );
 
         assert_eq!(
             vec![(1, 0.3), (2, 0.4)],
-            truncate_effective_curve(
-                vec![
-                    (1, 0.3),
-                    (2, 0.4),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                ])
+            truncate_effective_curve(vec![
+                (1, 0.3),
+                (2, 0.4),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+            ])
         );
 
         assert_eq!(
             vec![(20, 0.3), (21, 0.3)],
-            truncate_effective_curve(
-                vec![
-                    (20, 0.3),
-                    (21, 0.3),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                ])
+            truncate_effective_curve(vec![
+                (20, 0.3),
+                (21, 0.3),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+            ])
         );
 
         assert_eq!(
             vec![(20, 0.3), (21, 0.3)],
-            truncate_effective_curve(
-                vec![
-                    (20, 0.3),
-                    (21, 0.3),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                ])
+            truncate_effective_curve(vec![
+                (20, 0.3),
+                (21, 0.3),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+            ])
         );
 
         assert_eq!(
             vec![(40, 0.0), (50, 0.2), (60, 0.7), (80, 1.0), (81, 1.0)],
-            truncate_effective_curve(
-                vec![
-                    (40, 0.0),
-                    (50, 0.2),
-                    (60, 0.7),
-                    (80, 1.0),
-                    (81, 1.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                    (0, 0.0),
-                ])
+            truncate_effective_curve(vec![
+                (40, 0.0),
+                (50, 0.2),
+                (60, 0.7),
+                (80, 1.0),
+                (81, 1.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+            ])
         );
     }
 }
