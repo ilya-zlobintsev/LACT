@@ -1041,13 +1041,7 @@ fn truncate_effective_curve(
         return vec![*first];
     }
 
-    while let Some(&(temp, speed)) = all_points.last() {
-        if temp == 0 && speed == 0.0 {
-            all_points.pop();
-        } else {
-            break;
-        }
-    }
+    all_points = truncate_disabled_curve_points(all_points);
 
     if let Some(first) = all_points.first()
         && let Some(second) = all_points.get(1)
@@ -1065,6 +1059,17 @@ fn truncate_effective_curve(
     }
 
     all_points
+}
+
+fn truncate_disabled_curve_points(mut points: Vec<(i32, f32)>) -> Vec<(i32, f32)> {
+    while let Some(&(temp, speed)) = points.last() {
+        if temp == 0 && speed == 0.0 {
+            points.pop();
+        } else {
+            break;
+        }
+    }
+    points
 }
 
 #[derive(Clone, Copy)]
@@ -1101,7 +1106,7 @@ mod tests {
 
     use super::{DRM_ENGINES, DRM_VRAM_KEYS};
     use crate::server::gpu_controller::{
-        common::fdinfo::parse_fdinfo, intel::truncate_effective_curve,
+        common::fdinfo::parse_fdinfo, intel::truncate_effective_curve, intel::truncate_disabled_curve_points,
     };
     use lact_schema::{
         ProcessUtilizationType,
@@ -1326,6 +1331,31 @@ drm-engine-capacity-ccs:        4\
                     ..Default::default()
                 })
             )
+        );
+    }
+
+    #[test]
+    fn truncate_disabled_points() {
+        assert_eq!(
+            vec![],
+            truncate_disabled_curve_points(vec![
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+            ])
+        );
+
+        assert_eq!(
+            vec![(0, 0.1, 1, 1.0)],
+            truncate_disabled_curve_points(vec![
+                (0, 0.1),
+                (1, 1.0),
+                (0, 0.0),
+                (0, 0.0),
+                (0, 0.0),
+            ])
         );
     }
 }
