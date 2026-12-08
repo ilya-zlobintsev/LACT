@@ -1332,7 +1332,7 @@ drm-engine-capacity-ccs:        4\
     #[test]
     fn truncate_disabled_points() {
         assert_eq!(
-            vec![],
+            Vec::<(i32, f32)>::new(),
             truncate_disabled_curve_points(vec![(0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)])
         );
 
