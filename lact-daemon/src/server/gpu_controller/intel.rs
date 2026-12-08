@@ -564,24 +564,16 @@ impl IntelGpuController {
             .map(|speed: u64| speed as f32 / 255.0)
     }
 
-    fn get_hwmon_fan_control_mode(&self) -> Option<FanControlMode> {
+    fn get_hwmon_fan_control_mode(&self, gpu_config: Option<&GpuConfig>) -> Option<FanControlMode> {
         let mode: u64 = self.read_hwmon_file(&["pwm1_enable"], false)?;
         match mode {
             0 => Some(FanControlMode::Static),
             1 => {
-                let mut pwm_files = self
-                    .read_hwmon_files::<String>("pwm1_", "_pwm")
-                    .map(|(pwm, _)| pwm);
-                match pwm_files.next() {
-                    None => Some(FanControlMode::Static),
-                    Some(first) => {
-                        if pwm_files.all(|pwm: String| first == pwm) {
-                            //when you set a static speed, the xe driver will set your table points to the same pwm; if one is different, then we are in a curve
-                            return Some(FanControlMode::Static);
-                        }
-                        Some(FanControlMode::Curve)
-                    }
+                let curve: Option<FanCurveMap> = self.get_truncated_hwmon_fan_curve(gpu_config);
+                if curve?.len() == 1 {
+                    return Some(FanControlMode::Static);
                 }
+                Some(FanControlMode::Curve)
             }
             _ => None,
         }
@@ -861,7 +853,9 @@ impl GpuController for IntelGpuController {
                         }
                     }
                 }
-            } else if self.has_fan_control() && self.get_hwmon_fan_control_mode().is_some() {
+            } else if self.has_fan_control()
+                && self.get_hwmon_fan_control_mode(Some(config)).is_some()
+            {
                 let fans: u8 = self.get_hwmon_fans_amount();
 
                 for fan_index in 1..=fans {
@@ -910,8 +904,8 @@ impl GpuController for IntelGpuController {
                 .map(|value| u32::try_from(value).unwrap_or(u32::MAX)),
             curve: self.get_truncated_hwmon_fan_curve(gpu_config),
             static_speed: self.get_hwmon_fan_static_speed(),
-            control_mode: self.get_hwmon_fan_control_mode(),
-            control_enabled: self.get_hwmon_fan_control_mode().is_some(),
+            control_mode: self.get_hwmon_fan_control_mode(gpu_config),
+            control_enabled: self.get_hwmon_fan_control_mode(gpu_config).is_some(),
             speed_max: self.get_hwmon_fan_max_speed(),
             ..Default::default()
         };
@@ -1106,7 +1100,8 @@ mod tests {
 
     use super::{DRM_ENGINES, DRM_VRAM_KEYS};
     use crate::server::gpu_controller::{
-        common::fdinfo::parse_fdinfo, intel::truncate_effective_curve, intel::truncate_disabled_curve_points,
+        common::fdinfo::parse_fdinfo, intel::truncate_disabled_curve_points,
+        intel::truncate_effective_curve,
     };
     use lact_schema::{
         ProcessUtilizationType,
@@ -1338,24 +1333,12 @@ drm-engine-capacity-ccs:        4\
     fn truncate_disabled_points() {
         assert_eq!(
             vec![],
-            truncate_disabled_curve_points(vec![
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-            ])
+            truncate_disabled_curve_points(vec![(0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)])
         );
 
         assert_eq!(
             vec![(0, 0.1, 1, 1.0)],
-            truncate_disabled_curve_points(vec![
-                (0, 0.1),
-                (1, 1.0),
-                (0, 0.0),
-                (0, 0.0),
-                (0, 0.0),
-            ])
+            truncate_disabled_curve_points(vec![(0, 0.1), (1, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)])
         );
     }
 }
