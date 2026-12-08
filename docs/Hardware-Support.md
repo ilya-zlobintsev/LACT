@@ -49,7 +49,7 @@ Functionality status on Intel GPUs:
 - Clocks configuration - works on most devices, but there is no support for overclocking (clocks can only be adjusted within the default limits)
 - Power limit - works on ARC dGPUs. The maximum power limit might not be reported by the GPU, so the UI might not reflect it appropriately
 - Monitoring - most values are shown on devices where they are applicable, dGPU temperature and fan speed reading might need a recent kernel version
-- Fan control - not supported by the driver
+- Fan control - supported on Linux kernel 7.5 or higher
 
 Additionally, Battlemage GPUs might have problematic Vulkan drivers which cause broken rendering of the GUI.
 A workaround for this issue is to force GTK to use OpenGL for rendering with the `GSK_RENDERER=ngl` env variable.
