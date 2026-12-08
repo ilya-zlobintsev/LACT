@@ -1337,7 +1337,7 @@ drm-engine-capacity-ccs:        4\
         );
 
         assert_eq!(
-            vec![(0, 0.1, 1, 1.0)],
+            vec![(0, 0.1), (1, 1.0)],
             truncate_disabled_curve_points(vec![(0, 0.1), (1, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)])
         );
     }
