@@ -283,18 +283,6 @@ mod tests {
         let stats = DeviceStats {
             temps: IndexMap::from([
                 (
-                    "junction".into(),
-                    TemperatureEntry {
-                        value: Temperature {
-                            crit: None,
-                            crit_hyst: None,
-                            current: Some(80.0),
-                        },
-                        primary: true,
-                        display_only: false,
-                    },
-                ),
-                (
                     "edge".into(),
                     TemperatureEntry {
                         value: Temperature {
@@ -306,13 +294,25 @@ mod tests {
                         display_only: false,
                     },
                 ),
+                (
+                    "junction".into(),
+                    TemperatureEntry {
+                        value: Temperature {
+                            crit: None,
+                            crit_hyst: None,
+                            current: Some(80.0),
+                        },
+                        primary: true,
+                        display_only: false,
+                    },
+                ),
             ]),
             ..Default::default()
         };
 
         assert_eq!(
             fmt_temperature_text(&stats).0.join(", "),
-            "junction: <span font_family='monospace'>80</span>°C, edge: <span font_family='monospace'>55</span>°C".to_string()
+            "GPU Core: <span font_family='monospace'>55</span>°C, GPU Hotspot: <span font_family='monospace'>80</span>°C".to_string(),
         );
     }
 
