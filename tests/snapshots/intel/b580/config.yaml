@@ -1,1 +1,11 @@
 power_cap: 200
+fan_control_enabled: true
+fan_control_settings:
+  mode: curve
+  interval_ms: 500
+  curve:
+    40: 0.35
+    50: 0.35
+    60: 0.5
+    70: 0.75
+    80: 1.0
