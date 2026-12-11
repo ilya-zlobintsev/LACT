@@ -284,9 +284,8 @@ impl IntelGpuController {
             let entries = fs::read_dir(hwmon_path).ok()?;
             for entry in entries.flatten() {
                 if let Some(name) = entry.file_name().to_str()
-                    && let Some(_infix) = name
-                        .strip_prefix(prefix)
-                        .and_then(|name| name.strip_suffix(suffix))
+                    && name.starts_with(prefix)
+                    && name.ends_with(suffix)
                 {
                     files += 1;
                 }
