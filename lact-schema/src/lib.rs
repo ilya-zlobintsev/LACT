@@ -27,10 +27,11 @@ use amdgpu_sysfs::{
 use indexmap::{IndexMap, IndexSet};
 use nvml_wrapper::enums::device::PowerMizerMode;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::value::StrDeserializer};
 use serde_with::skip_serializing_none;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    convert::Infallible,
     fmt::{self, Debug, Display, Write},
     str::FromStr,
     sync::Arc,
@@ -199,6 +200,7 @@ pub struct DeviceInfo {
     pub vbios_version: Option<String>,
     pub link_info: LinkInfo,
     pub drm_info: Option<DrmInfo>,
+    pub vram_size: Option<u64>,
     #[serde(default)]
     pub flags: Vec<DeviceFlag>,
 }
@@ -210,7 +212,7 @@ impl DeviceInfo {
             .map_or(1.0, |info| info.vram_clock_ratio)
     }
 
-    pub fn info_elements(&self, stats: Option<&DeviceStats>) -> Vec<(String, Option<String>)> {
+    pub fn info_elements(&self) -> Vec<(String, Option<String>)> {
         let pci_info = self.pci_info.as_ref();
 
         let mut gpu_model = self
@@ -261,7 +263,7 @@ impl DeviceInfo {
             let _ = write!(card_model, " (0x{})", pci_info.subsystem_pci_info.model_id);
         }
 
-        let mut elements = vec![
+        let mut elements = [
             (fl!(LANGUAGE_LOADER, "gpu-model"), Some(gpu_model)),
             (fl!(LANGUAGE_LOADER, "subvendor"), Some(card_manufacturer)),
             (fl!(LANGUAGE_LOADER, "subdevice"), Some(card_model)),
@@ -273,22 +275,15 @@ impl DeviceInfo {
                 fl!(LANGUAGE_LOADER, "vbios-version"),
                 self.vbios_version.clone(),
             ),
-        ];
-
-        if let Some(stats) = stats {
-            elements.push((
+            (
                 fl!(LANGUAGE_LOADER, "vram-size"),
-                stats
-                    .vram
-                    .total
+                self.vram_size
                     .map(|size| format!("{} MiB", bytes_to_mib(size))),
-            ));
-        }
-
-        let mut elements = elements
-            .into_iter()
-            .map(|(key, value)| (key.clone(), value))
-            .collect::<Vec<_>>();
+            ),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.clone(), value))
+        .collect::<Vec<_>>();
 
         if let Some(drm_info) = &self.drm_info {
             let mut vram_type = drm_info.vram_type.clone();
@@ -373,14 +368,6 @@ impl DeviceInfo {
                     )),
                 ));
             }
-        }
-
-        if let (Some(max_link_speed), Some(max_link_width)) =
-            (&self.link_info.max_speed, &self.link_info.max_width)
-            && let (Some(current_link_speed), Some(current_link_width)) =
-                (&self.link_info.current_speed, &self.link_info.current_width)
-        {
-            elements.push((fl!(LANGUAGE_LOADER, "pcie-speed"), Some(format!("{current_link_speed} x{current_link_width} (Max: {max_link_speed} x{max_link_width})"))));
         }
 
         elements
@@ -664,10 +651,11 @@ pub struct DeviceStats {
     pub voltage: VoltageStats,
     pub vram: VramStats,
     pub power: PowerStats,
-    pub temps: IndexMap<String, TemperatureEntry>,
+    pub temps: IndexMap<TemperatureKey, TemperatureEntry>,
     pub busy_percent: Option<u8>,
     pub performance_level: Option<PerformanceLevel>,
     pub active_power_mizer_mode: Option<PowerMizerMode>,
+    pub active_pcie_link_speed: Option<String>,
     pub supported_power_mizer_modes: Option<Vec<PowerMizerMode>>,
     pub active_power_states: Option<ActivePowerStates>,
     pub throttle_info: Option<BTreeMap<String, Vec<String>>>,
@@ -679,6 +667,44 @@ pub struct ActivePowerStates {
     pub core: Option<PowerLevelId>,
     pub memory: Option<PowerLevelId>,
     pub pcie: Option<PowerLevelId>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TemperatureKey {
+    #[default]
+    Edge,
+    Junction,
+    Mem,
+    #[serde(untagged)]
+    Other(String),
+}
+
+impl From<&str> for TemperatureKey {
+    fn from(value: &str) -> Self {
+        let deserializer = StrDeserializer::<serde::de::value::Error>::new(value);
+        Self::deserialize(deserializer).expect("any string should be valid")
+    }
+}
+
+impl FromStr for TemperatureKey {
+    type Err = Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(Self::from(s))
+    }
+}
+
+impl Display for TemperatureKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = match self {
+            TemperatureKey::Edge => "edge",
+            TemperatureKey::Junction => "junction",
+            TemperatureKey::Mem => "mem",
+            TemperatureKey::Other(value) => value.as_str(),
+        };
+        f.write_str(s)
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -711,7 +737,7 @@ pub struct FanStats {
     pub pwm_max: Option<u32>,
     pub pwm_min: Option<u32>,
     pub temperature_range: Option<(i32, i32)>,
-    pub temperature_key: Option<String>,
+    pub temperature_key: Option<TemperatureKey>,
     pub spindown_delay_ms: Option<u64>,
     pub change_threshold: Option<u64>,
     /// Nvidia-only

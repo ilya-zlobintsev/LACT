@@ -18,6 +18,5 @@ l2-cache = L2 캐쉬
 l3-cache = L3 캐쉬
 rebar = 리사이저블 BAR
 cpu-vram = CPU 접근 가능 VRAM
-pcie-speed = PCIe 링크 속도
 enabled = 활성화됨
 disabled = 비활성화됨

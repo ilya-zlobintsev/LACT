@@ -1457,6 +1457,7 @@ expression: device_info
     ]
   },
   "stats": {
+    "active_pcie_link_speed": "16.0 GT/s PCIe",
     "active_power_states": {
       "core": {
         "Index": 1

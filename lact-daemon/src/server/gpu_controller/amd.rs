@@ -26,7 +26,8 @@ use lact_schema::{
     ActivePowerStates, AmdCacheInstance, AmdUmaCarveout, CacheInfo, CacheType, ClocksInfo,
     ClockspeedStats, DeviceApiInfo, DeviceFlag, DeviceInfo, DeviceStats, DeviceType, DrmInfo,
     FanControlMode, FanStats, LinkInfo, NvidiaThermalInfo, PmfwInfo, PowerState, PowerStates,
-    PowerStats, ProcessList, ProcessUtilizationType, TemperatureEntry, VoltageStats, VramStats,
+    PowerStats, ProcessList, ProcessUtilizationType, TemperatureEntry, TemperatureKey,
+    VoltageStats, VramStats,
     config::{ClocksConfiguration, FanControlSettings, FanCurve, GpuConfig},
 };
 #[cfg(feature = "display-info")]
@@ -70,6 +71,7 @@ pub struct AmdGpuController {
     common: CommonControllerInfo,
     fan_control_handle: RefCell<Option<FanControlHandle>>,
     last_drm_util: RefCell<Option<DrmUtilMap>>,
+    gpu_pcie_port_bus: Option<PCI::BUS_INFO>,
 }
 
 impl AmdGpuController {
@@ -100,12 +102,21 @@ impl AmdGpuController {
             }
         };
 
+        #[cfg(not(test))]
+        let gpu_pcie_port_bus = handle
+            .get_pci_slot_name()
+            .and_then(|name| name.parse::<PCI::BUS_INFO>().ok())
+            .map(|bus_info| bus_info.get_gpu_pcie_port_bus());
+        #[cfg(test)]
+        let gpu_pcie_port_bus: Option<PCI::BUS_INFO> = None;
+
         Ok(Self {
             handle,
             drm_handle,
             common,
             fan_control_handle: RefCell::new(None),
             last_drm_util: RefCell::new(None),
+            gpu_pcie_port_bus,
         })
     }
 
@@ -227,6 +238,8 @@ impl AmdGpuController {
             .cloned()
             .context("This GPU has no monitor")?;
 
+        let temp_key = settings.temperature_key.unwrap_or_default().to_string();
+
         let temps = hw_mon.get_temps();
         match temps.len() {
             0 => return Err(anyhow!("GPU has no temperature reporting")),
@@ -236,14 +249,13 @@ impl AmdGpuController {
                 );
             }
             _ => {
-                if !temps.contains_key(&settings.temperature_key) {
+                if !temps.contains_key(&temp_key) {
                     return Err(anyhow!(
-                        "Sensor with name {} not found, available sensors: {}",
-                        settings.temperature_key,
+                        "Sensor with name {temp_key} not found, available sensors: {}",
                         temps
                             .keys()
-                            .map(String::as_str)
-                            .collect::<Vec<&str>>()
+                            .map(ToString::to_string)
+                            .collect::<Vec<String>>()
                             .join(",")
                     ));
                 }
@@ -270,7 +282,6 @@ impl AmdGpuController {
             // If the fan speed could was able to be set at least once
             let mut control_available = false;
 
-            let temp_key = settings.temperature_key.clone();
             let interval = Duration::from_millis(settings.interval_ms);
             let spindown_delay = Duration::from_millis(settings.spindown_delay_ms.unwrap_or(0));
             #[allow(clippy::cast_precision_loss)]
@@ -594,17 +605,15 @@ impl AmdGpuController {
     }
 
     fn get_link_info(&self) -> LinkInfo {
-        #[cfg(not(test))]
-        let gpu_pcie_port_bus = self
-            .handle
-            .get_pci_slot_name()
-            .and_then(|name| name.parse::<PCI::BUS_INFO>().ok())
-            .map(|bus_info| bus_info.get_gpu_pcie_port_bus());
-        #[cfg(test)]
-        let gpu_pcie_port_bus: Option<PCI::BUS_INFO> = None;
-        let current_link = gpu_pcie_port_bus.and_then(|bus| bus.get_current_link_info());
-        let max_pcie_link = gpu_pcie_port_bus.and_then(|bus| bus.get_max_link_info());
-        let max_system_link = gpu_pcie_port_bus.and_then(|bus| bus.get_max_system_link());
+        let current_link = self
+            .gpu_pcie_port_bus
+            .and_then(|bus| bus.get_current_link_info());
+        let max_pcie_link = self
+            .gpu_pcie_port_bus
+            .and_then(|bus| bus.get_max_link_info());
+        let max_system_link = self
+            .gpu_pcie_port_bus
+            .and_then(|bus| bus.get_max_system_link());
 
         let max_link = if let (Some(max_pcie_link), Some(max_system_link)) =
             (max_pcie_link, max_system_link)
@@ -631,6 +640,16 @@ impl AmdGpuController {
                 .map(|link| format!("Gen {}", link.r#gen))
                 .or_else(|| self.handle.get_max_link_speed().ok()),
         }
+    }
+
+    fn active_pcie_link_speed(&self) -> Option<String> {
+        let current_link = self
+            .gpu_pcie_port_bus
+            .and_then(|bus| bus.get_current_link_info());
+
+        current_link
+            .map(|link| format!("Gen {}", link.r#gen))
+            .or_else(|| self.handle.get_current_link_speed().ok())
     }
 
     fn debugfs_path(&self) -> Option<PathBuf> {
@@ -800,6 +819,7 @@ impl GpuController for AmdGpuController {
                 vbios_version,
                 link_info,
                 drm_info,
+                vram_size: self.handle.get_total_vram().ok(),
                 flags,
             }
         })
@@ -836,7 +856,7 @@ impl GpuController for AmdGpuController {
             .map(|percent| (f64::from(percent) * 2.55) as u32)
             .or_else(|| self.hw_mon_and_then(HwMon::get_fan_min_pwm).map(u32::from));
 
-        let mut temps: IndexMap<String, TemperatureEntry> = IndexMap::new();
+        let mut temps: IndexMap<TemperatureKey, TemperatureEntry> = IndexMap::new();
 
         if let Ok(hwmon) = self.first_hw_mon() {
             temps = hwmon
@@ -848,7 +868,7 @@ impl GpuController for AmdGpuController {
                         primary: true,
                         display_only: false,
                     };
-                    (name, entry)
+                    (TemperatureKey::from(name.as_str()), entry)
                 })
                 .collect();
 
@@ -877,7 +897,7 @@ impl GpuController for AmdGpuController {
                     && value != u16::MAX
                 {
                     temps.insert(
-                        label.to_owned(),
+                        TemperatureKey::Other(label.to_owned()),
                         TemperatureEntry {
                             value: Temperature {
                                 current: Some(f32::from(value)),
@@ -973,7 +993,7 @@ impl GpuController for AmdGpuController {
                 curve: fan_settings.map(|settings| settings.curve.0.clone()),
                 spindown_delay_ms: fan_settings.and_then(|settings| settings.spindown_delay_ms),
                 change_threshold: fan_settings.and_then(|settings| settings.change_threshold),
-                temperature_key: fan_settings.map(|settings| settings.temperature_key.clone()),
+                temperature_key: fan_settings.and_then(|settings| settings.temperature_key.clone()),
                 auto_threshold: None,
                 speed_current: self.hw_mon_and_then(HwMon::get_fan_current).or_else(|| {
                     metrics
@@ -1071,6 +1091,7 @@ impl GpuController for AmdGpuController {
                 .then_some(active_power_states)
             },
             throttle_info,
+            active_pcie_link_speed: self.active_pcie_link_speed(),
         }
     }
 

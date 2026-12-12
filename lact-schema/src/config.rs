@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
 
 use crate::{
-    FanControlMode, FanCurveMap, NvidiaThermalOptions, PmfwOptions, ProfileRule, default_fan_curve,
+    FanControlMode, FanCurveMap, NvidiaThermalOptions, PmfwOptions, ProfileRule, TemperatureKey,
+    default_fan_curve,
     request::{ClockspeedType, SetClocksCommand},
 };
 
@@ -217,7 +218,7 @@ pub struct FanControlSettings {
     pub mode: FanControlMode,
     #[serde(default = "default_fan_static_speed")]
     pub static_speed: f32,
-    pub temperature_key: String,
+    pub temperature_key: Option<TemperatureKey>,
     pub interval_ms: u64,
     pub curve: FanCurve,
     pub spindown_delay_ms: Option<u64>,
@@ -230,7 +231,7 @@ impl Default for FanControlSettings {
         Self {
             mode: FanControlMode::default(),
             static_speed: default_fan_static_speed(),
-            temperature_key: "edge".to_owned(),
+            temperature_key: None,
             interval_ms: 500,
             curve: FanCurve(default_fan_curve()),
             spindown_delay_ms: None,

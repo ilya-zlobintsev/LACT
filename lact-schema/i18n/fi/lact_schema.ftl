@@ -18,6 +18,5 @@ l2-cache = L2-välimuisti
 l3-cache = L3-välimuisti
 rebar = Muutettava BAR:n koko
 cpu-vram = Suorittimen käytettävissä oleva VRAM
-pcie-speed = PCIe-linkin nopeus
 enabled = Otettu käyttöön
 disabled = Poistettu käytöstä

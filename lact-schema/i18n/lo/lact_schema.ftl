@@ -18,6 +18,5 @@ l2-cache = L2 Cache
 l3-cache = L3 Cache
 rebar = Resizable BAR
 cpu-vram = VRAM ທີ່ CPU ເຂົ້າເຖິງໄດ້
-pcie-speed = ຄວາມໄວການເຊື່ອມຕໍ່ PCIe
 enabled = ເປີດໃຊ້ງານ
 disabled = ປິດໃຊ້ງານ
