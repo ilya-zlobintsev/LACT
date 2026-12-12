@@ -14,13 +14,13 @@ use amdgpu_sysfs::{gpu_handle::power_profile_mode::PowerProfileModesTable, hw_mo
 use anyhow::{Context, Error, anyhow, bail, ensure};
 use futures::future::LocalBoxFuture;
 use indexmap::IndexMap;
-use lact_schema::FanControlMode::Static;
 use lact_schema::{
     ClocksInfo, ClocksTable, ClockspeedStats, DeviceApiInfo, DeviceFlag, DeviceInfo, DeviceStats,
     DeviceType, DrmInfo, FanControlMode, FanStats, IntelClocksTable, LinkInfo, PowerState,
     PowerStates, PowerStats, ProcessList, ProcessUtilizationType, TemperatureEntry, VoltageStats,
     VramStats, config::GpuConfig,
 };
+use lact_schema::{FanControlMode::Static, TemperatureKey};
 use lact_schema::{FanCurveMap, config::FanCurve};
 use std::{
     borrow::Cow,
@@ -338,10 +338,10 @@ impl IntelGpuController {
         }
     }
 
-    fn get_temperatures(&self) -> IndexMap<String, TemperatureEntry> {
+    fn get_temperatures(&self) -> IndexMap<TemperatureKey, TemperatureEntry> {
         self.read_hwmon_files::<f32>("temp", "_input")
             .map(|(temp, file)| {
-                let mut key = None;
+                let mut key: Option<String> = None;
                 if let Some(filename) = file.to_str()
                     && let Some(base_filename) = filename.strip_suffix("_input")
                 {
@@ -352,8 +352,6 @@ impl IntelGpuController {
                     }
                 }
 
-                let key = key.unwrap_or_else(|| "gpu".to_owned());
-
                 let value = Temperature {
                     current: Some(temp / 1000.0),
                     crit: None,
@@ -361,8 +359,14 @@ impl IntelGpuController {
                 };
                 let entry = TemperatureEntry {
                     value,
-                    primary: PRIMARY_TEMP_LABELS.contains(&key.as_str()),
+                    primary: key
+                        .as_deref()
+                        .is_none_or(|key| PRIMARY_TEMP_LABELS.contains(&key)),
                     display_only: true,
+                };
+                let key = match key {
+                    Some(value) => TemperatureKey::Other(value),
+                    None => TemperatureKey::Edge,
                 };
                 (key, entry)
             })

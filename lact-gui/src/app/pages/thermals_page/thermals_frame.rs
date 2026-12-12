@@ -21,10 +21,8 @@ use amdgpu_sysfs::gpu_handle::fan_control::FanInfo;
 use i18n_embed_fl::fl;
 use lact_schema::{
     DeviceFlag, DeviceInfo, DeviceStats, FanControlMode, FanCurveMap, NvidiaThermalOptions,
-    PmfwOptions,
-    config::{
-        DEFAULT_TEMPERATURE_KEY, FanControlSettings, FanCurve, GpuConfig, default_fan_static_speed,
-    },
+    PmfwOptions, TemperatureKey,
+    config::{FanControlSettings, FanCurve, GpuConfig, default_fan_static_speed},
 };
 use relm4::{ComponentParts, ComponentSender, WidgetTemplate, css, factory::FactoryHashMap};
 use std::{collections::HashSet, sync::Arc};
@@ -86,7 +84,7 @@ pub struct ThermalsFrame {
     rows: FactoryHashMap<ThermalSetting, SettingRow<ThermalSetting>>,
     size_groups: SizeGroups,
     changed_settings: HashSet<ThermalSetting>,
-    temp_keys: Vec<String>,
+    temp_keys: Vec<TemperatureKey>,
     custom_control_supported: bool,
     has_fan_speed: bool,
     has_pmfw: bool,
@@ -283,7 +281,7 @@ impl relm4::Component for ThermalsFrame {
                         .collect();
                     self.temp_keys.sort();
 
-                    if !self.has_pmfw && !self.has_auto_threshold && self.temp_keys.len() > 1 {
+                    if !self.has_pmfw && self.temp_keys.len() > 1 {
                         self.rows.insert(
                             ThermalSetting::TemperatureSensor,
                             SettingRowInit {
@@ -292,20 +290,19 @@ impl relm4::Component for ThermalsFrame {
                                     options: self
                                         .temp_keys
                                         .iter()
-                                        .cloned()
-                                        .map(Into::into)
+                                        .map(|key| key.to_string().into())
                                         .collect(),
                                     selected: stats
                                         .fan
                                         .temperature_key
-                                        .as_deref()
+                                        .as_ref()
                                         .and_then(|current| {
                                             self.temp_keys.iter().position(|key| key == current)
                                         })
                                         .or_else(|| {
                                             self.temp_keys
                                                 .iter()
-                                                .position(|key| key == DEFAULT_TEMPERATURE_KEY)
+                                                .position(|key| *key == TemperatureKey::default())
                                         })
                                         .or(Some(0))
                                         .map(|index| index as u32),

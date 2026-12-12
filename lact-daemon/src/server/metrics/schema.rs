@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -83,7 +85,13 @@ impl From<i64> for NumberValue {
 #[derive(Serialize, Clone)]
 pub enum Value<'a> {
     #[serde(rename = "stringValue")]
-    String(&'a str),
+    String(Cow<'a, str>),
+}
+
+impl<'a> Value<'a> {
+    pub fn string(value: impl Into<Cow<'a, str>>) -> Self {
+        Self::String(value.into())
+    }
 }
 
 #[cfg(test)]
@@ -92,7 +100,7 @@ mod tests {
 
     #[test]
     fn serialize_value() {
-        let value = Value::String("asd");
+        let value = Value::String("asd".into());
         let expected_result = r#"{"stringValue":"asd"}"#;
         assert_eq!(expected_result, serde_json::to_string(&value).unwrap());
     }

@@ -26,10 +26,9 @@ use lact_schema::{
     ActivePowerStates, AmdCacheInstance, AmdUmaCarveout, CacheInfo, CacheType, ClocksInfo,
     ClockspeedStats, DeviceApiInfo, DeviceFlag, DeviceInfo, DeviceStats, DeviceType, DrmInfo,
     FanControlMode, FanStats, LinkInfo, NvidiaThermalInfo, PmfwInfo, PowerState, PowerStates,
-    PowerStats, ProcessList, ProcessUtilizationType, TemperatureEntry, VoltageStats, VramStats,
-    config::{
-        ClocksConfiguration, DEFAULT_TEMPERATURE_KEY, FanControlSettings, FanCurve, GpuConfig,
-    },
+    PowerStats, ProcessList, ProcessUtilizationType, TemperatureEntry, TemperatureKey,
+    VoltageStats, VramStats,
+    config::{ClocksConfiguration, FanControlSettings, FanCurve, GpuConfig},
 };
 #[cfg(feature = "display-info")]
 use lact_schema::{DisplayConnector, DisplaysInfo};
@@ -240,6 +239,10 @@ impl AmdGpuController {
             .context("This GPU has no monitor")?;
 
         let interval_ms = settings.interval_ms.unwrap_or(DEFAULT_FAN_INTERVAL_MS);
+        let temp_key = settings.temperature_key.as_ref().map_or_else(
+            || TemperatureKey::default().to_string(),
+            ToString::to_string,
+        );
         let temps = hw_mon.get_temps();
         match temps.len() {
             0 => return Err(anyhow!("GPU has no temperature reporting")),
@@ -251,17 +254,13 @@ impl AmdGpuController {
                 }
             }
             _ => {
-                let temp_key = settings
-                    .temperature_key
-                    .as_deref()
-                    .unwrap_or(DEFAULT_TEMPERATURE_KEY);
-                if !temps.contains_key(temp_key) {
+                if !temps.contains_key(&temp_key) {
                     return Err(anyhow!(
                         "Sensor with name {temp_key} not found, available sensors: {}",
                         temps
                             .keys()
-                            .map(String::as_str)
-                            .collect::<Vec<&str>>()
+                            .map(ToString::to_string)
+                            .collect::<Vec<String>>()
                             .join(",")
                     ));
                 }
@@ -288,9 +287,6 @@ impl AmdGpuController {
             // If the fan speed could was able to be set at least once
             let mut control_available = false;
 
-            let temp_key = settings
-                .temperature_key
-                .unwrap_or_else(|| DEFAULT_TEMPERATURE_KEY.to_owned());
             let interval = Duration::from_millis(interval_ms);
             let spindown_delay = Duration::from_millis(settings.spindown_delay_ms.unwrap_or(0));
             #[allow(clippy::cast_precision_loss)]
@@ -862,7 +858,7 @@ impl GpuController for AmdGpuController {
             .map(|percent| (f64::from(percent) * 2.55) as u32)
             .or_else(|| self.hw_mon_and_then(HwMon::get_fan_min_pwm).map(u32::from));
 
-        let mut temps: IndexMap<String, TemperatureEntry> = IndexMap::new();
+        let mut temps: IndexMap<TemperatureKey, TemperatureEntry> = IndexMap::new();
 
         if let Ok(hwmon) = self.first_hw_mon() {
             temps = hwmon
@@ -874,7 +870,7 @@ impl GpuController for AmdGpuController {
                         primary: true,
                         display_only: false,
                     };
-                    (name, entry)
+                    (TemperatureKey::from(name.as_str()), entry)
                 })
                 .collect();
 
@@ -903,7 +899,7 @@ impl GpuController for AmdGpuController {
                     && value != u16::MAX
                 {
                     temps.insert(
-                        label.to_owned(),
+                        TemperatureKey::Other(label.to_owned()),
                         TemperatureEntry {
                             value: Temperature {
                                 current: Some(f32::from(value)),

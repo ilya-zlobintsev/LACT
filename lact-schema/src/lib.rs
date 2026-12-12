@@ -27,10 +27,11 @@ use amdgpu_sysfs::{
 use indexmap::{IndexMap, IndexSet};
 use nvml_wrapper::enums::device::PowerMizerMode;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::value::StrDeserializer};
 use serde_with::skip_serializing_none;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    convert::Infallible,
     fmt::{self, Debug, Display, Write},
     str::FromStr,
     sync::Arc,
@@ -621,7 +622,7 @@ pub struct DeviceStats {
     pub voltage: VoltageStats,
     pub vram: VramStats,
     pub power: PowerStats,
-    pub temps: IndexMap<String, TemperatureEntry>,
+    pub temps: IndexMap<TemperatureKey, TemperatureEntry>,
     pub busy_percent: Option<u8>,
     pub performance_level: Option<PerformanceLevel>,
     pub active_power_mizer_mode: Option<PowerMizerMode>,
@@ -637,6 +638,44 @@ pub struct ActivePowerStates {
     pub core: Option<PowerLevelId>,
     pub memory: Option<PowerLevelId>,
     pub pcie: Option<PowerLevelId>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TemperatureKey {
+    #[default]
+    Edge,
+    Junction,
+    Mem,
+    #[serde(untagged)]
+    Other(String),
+}
+
+impl From<&str> for TemperatureKey {
+    fn from(value: &str) -> Self {
+        let deserializer = StrDeserializer::<serde::de::value::Error>::new(value);
+        Self::deserialize(deserializer).expect("any string should be valid")
+    }
+}
+
+impl FromStr for TemperatureKey {
+    type Err = Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(Self::from(s))
+    }
+}
+
+impl Display for TemperatureKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = match self {
+            TemperatureKey::Edge => "edge",
+            TemperatureKey::Junction => "junction",
+            TemperatureKey::Mem => "mem",
+            TemperatureKey::Other(value) => value.as_str(),
+        };
+        f.write_str(s)
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -669,7 +708,7 @@ pub struct FanStats {
     pub pwm_max: Option<u32>,
     pub pwm_min: Option<u32>,
     pub temperature_range: Option<(i32, i32)>,
-    pub temperature_key: Option<String>,
+    pub temperature_key: Option<TemperatureKey>,
     pub spindown_delay_ms: Option<u64>,
     pub change_threshold: Option<u64>,
     /// Nvidia-only
