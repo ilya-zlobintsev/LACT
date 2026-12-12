@@ -78,7 +78,6 @@ impl SettingRowValue {
         }
     }
 
-    #[expect(dead_code, reason = "setting-row-migration")]
     pub fn as_boolean(self) -> Option<bool> {
         match self {
             Self::Boolean(value) => Some(value),

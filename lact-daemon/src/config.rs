@@ -12,7 +12,7 @@ use serde_with::skip_serializing_none;
 use std::{
     cell::Cell,
     collections::BTreeMap,
-    env, fs, iter, mem,
+    env, fs, mem,
     path::PathBuf,
     rc::Rc,
     time::{Duration, Instant},
@@ -190,9 +190,9 @@ impl Config {
 
                                 for value in fan_settings
                                     .curve
-                                    .0
-                                    .values_mut()
-                                    .chain(iter::once(&mut (fan_settings.static_speed)))
+                                    .iter_mut()
+                                    .flat_map(|curve| curve.0.values_mut())
+                                    .chain(fan_settings.static_speed.iter_mut())
                                 {
                                     let mut updated_value = None;
                                     if *value < ratio_min {
@@ -561,11 +561,11 @@ mod tests {
                 GpuConfig {
                     fan_control_enabled: true,
                     fan_control_settings: Some(FanControlSettings {
-                        curve: FanCurve::default(),
+                        curve: Some(FanCurve::default()),
                         temperature_key: Some("edge".into()),
-                        interval_ms: 500,
+                        interval_ms: Some(500),
                         mode: FanControlMode::Curve,
-                        static_speed: 0.5,
+                        static_speed: Some(0.5),
                         spindown_delay_ms: Some(5000),
                         change_threshold: Some(3),
                         auto_threshold: Some(40),

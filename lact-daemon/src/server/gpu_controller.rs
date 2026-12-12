@@ -37,6 +37,7 @@ use tracing::{error, warn};
 
 pub type DynGpuController = Box<dyn GpuController>;
 type FanControlHandle = (Rc<Notify>, JoinHandle<()>);
+const DEFAULT_FAN_INTERVAL_MS: u64 = 500;
 
 pub trait GpuController {
     fn controller_type(&self) -> &'static str;

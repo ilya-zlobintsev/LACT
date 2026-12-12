@@ -1,7 +1,7 @@
 mod driver;
 pub mod nvapi;
 
-use super::{CommonControllerInfo, FanControlHandle, GpuController};
+use super::{CommonControllerInfo, DEFAULT_FAN_INTERVAL_MS, FanControlHandle, GpuController};
 use crate::{
     bindings::nvidia::NvPhysicalGpuHandle,
     server::gpu_controller::{
@@ -217,6 +217,7 @@ impl NvidiaGpuController {
         let notify = Rc::new(Notify::new());
         let task_notify = notify.clone();
 
+        let interval_ms = settings.interval_ms.unwrap_or(DEFAULT_FAN_INTERVAL_MS);
         let nvml = self.nvml.clone();
         let pci_slot_id = self.common.pci_slot_name.clone();
         debug!("spawning new fan control task");
@@ -229,7 +230,7 @@ impl NvidiaGpuController {
             let mut last_pwm = (None, Instant::now());
             let mut last_temp = 0;
 
-            let interval = Duration::from_millis(settings.interval_ms);
+            let interval = Duration::from_millis(interval_ms);
             let spindown_delay = Duration::from_millis(settings.spindown_delay_ms.unwrap_or(0));
             #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
             let change_threshold = settings.change_threshold.unwrap_or(0) as i32;
@@ -315,10 +316,7 @@ impl NvidiaGpuController {
 
         *notify_guard = Some((notify, handle));
 
-        debug!(
-            "started fan control with interval {}ms",
-            settings.interval_ms
-        );
+        debug!("started fan control with interval {interval_ms}ms");
 
         Ok(())
     }
@@ -1054,8 +1052,9 @@ impl GpuController for NvidiaGpuController {
             fan: FanStats {
                 control_enabled: gpu_config.is_some_and(|config| config.fan_control_enabled),
                 control_mode: fan_settings.map(|settings| settings.mode),
-                static_speed: fan_settings.map(|settings| settings.static_speed),
-                curve: fan_settings.map(|settings| settings.curve.0.clone()),
+                static_speed: fan_settings.and_then(|settings| settings.static_speed),
+                curve: fan_settings
+                    .and_then(|settings| settings.curve.as_ref().map(|curve| curve.0.clone())),
                 spindown_delay_ms: fan_settings.and_then(|settings| settings.spindown_delay_ms),
                 change_threshold: fan_settings.and_then(|settings| settings.change_threshold),
                 auto_threshold: fan_settings.and_then(|settings| settings.auto_threshold),
@@ -1329,7 +1328,10 @@ impl GpuController for NvidiaGpuController {
                             .context("Could not reset fan control")?;
 
                         #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-                        let speed = (settings.static_speed * 100.0) as u32;
+                        let speed = (settings
+                            .static_speed
+                            .context("Static fan speed not provided")?
+                            * 100.0) as u32;
 
                         let fan_count = device.num_fans().context("Could not get fan count")?;
                         for fan in 0..fan_count {
@@ -1340,11 +1342,15 @@ impl GpuController for NvidiaGpuController {
                     }
 
                     FanControlMode::Curve => {
+                        let curve = settings.curve.as_ref().context("Fan curve not provided")?;
+                        if curve.0.is_empty() {
+                            bail!("Cannot use empty fan curve");
+                        }
                         let (min_speed, max_speed) = device
                             .min_max_fan_speed()
                             .context("Could not get fan speed range")?;
 
-                        for point in settings.curve.0.values() {
+                        for point in curve.0.values() {
                             #[allow(clippy::cast_possible_truncation)]
                             if !(min_speed..=max_speed).contains(&((*point * 100.0) as u32)) {
                                 bail!(
@@ -1354,7 +1360,7 @@ impl GpuController for NvidiaGpuController {
                             }
                         }
 
-                        self.start_curve_fan_control_task(settings.curve.clone(), settings.clone())
+                        self.start_curve_fan_control_task(curve.clone(), settings.clone())
                             .await?;
                     }
                 }

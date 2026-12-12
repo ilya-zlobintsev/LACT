@@ -208,33 +208,17 @@ impl Default for FanCurve {
 }
 
 #[skip_serializing_none]
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct FanControlSettings {
     #[serde(default)]
     pub mode: FanControlMode,
-    #[serde(default = "default_fan_static_speed")]
-    pub static_speed: f32,
+    pub static_speed: Option<f32>,
     pub temperature_key: Option<TemperatureKey>,
-    pub interval_ms: u64,
-    pub curve: FanCurve,
+    pub interval_ms: Option<u64>,
+    pub curve: Option<FanCurve>,
     pub spindown_delay_ms: Option<u64>,
     pub change_threshold: Option<u64>,
     pub auto_threshold: Option<u64>,
-}
-
-impl Default for FanControlSettings {
-    fn default() -> Self {
-        Self {
-            mode: FanControlMode::default(),
-            static_speed: default_fan_static_speed(),
-            temperature_key: None,
-            interval_ms: 500,
-            curve: FanCurve(default_fan_curve()),
-            spindown_delay_ms: None,
-            change_threshold: None,
-            auto_threshold: None,
-        }
-    }
 }
 
 pub fn default_fan_static_speed() -> f32 {

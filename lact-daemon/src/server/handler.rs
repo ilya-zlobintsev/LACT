@@ -533,15 +533,17 @@ impl<'a> Handler {
                         {
                             existing_settings.mode = mode;
                             if let Some(static_speed) = opts.static_speed {
-                                existing_settings.static_speed = static_speed;
+                                existing_settings.static_speed = Some(static_speed);
+                            } else if existing_settings.static_speed.is_none() {
+                                existing_settings.static_speed = Some(default_fan_static_speed());
                             }
                             Some(existing_settings)
                         } else {
                             Some(FanControlSettings {
                                 mode,
-                                static_speed: opts
-                                    .static_speed
-                                    .unwrap_or_else(default_fan_static_speed),
+                                static_speed: Some(
+                                    opts.static_speed.unwrap_or_else(default_fan_static_speed),
+                                ),
                                 ..Default::default()
                             })
                         }
@@ -560,7 +562,9 @@ impl<'a> Handler {
                             if let Some(raw_curve) = opts.curve {
                                 let curve = FanCurve(raw_curve);
                                 curve.validate()?;
-                                existing_settings.curve = curve;
+                                existing_settings.curve = Some(curve);
+                            } else if existing_settings.curve.is_none() {
+                                existing_settings.curve = Some(FanCurve(default_fan_curve()));
                             }
                             Some(existing_settings)
                         } else {
@@ -568,7 +572,7 @@ impl<'a> Handler {
                             curve.validate()?;
                             Some(FanControlSettings {
                                 mode,
-                                curve,
+                                curve: Some(curve),
                                 change_threshold: opts.change_threshold,
                                 spindown_delay_ms: opts.spindown_delay_ms,
                                 ..Default::default()

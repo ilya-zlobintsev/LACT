@@ -1,19 +1,11 @@
 use crate::{
     APP_BROKER, I18N,
-    app::{
-        components::{
-            adjustment_card::AdjustmentCard,
-            adjustment_row::{AdjustmentRow, AdjustmentRowInit, AdjustmentRowMsg},
-        },
-        graphs_window::plot::PlotColorScheme,
-        msg::AppMsg,
-    },
+    app::{graphs_window::plot::PlotColorScheme, msg::AppMsg},
 };
 use adw::prelude::*;
-use gtk::{gdk, glib};
+use gtk::gdk;
 use i18n_embed_fl::fl;
-use indexmap::IndexMap;
-use lact_schema::{FanCurveMap, TemperatureEntry, TemperatureKey, default_fan_curve};
+use lact_schema::{FanCurveMap, FanStats, default_fan_curve};
 use plotters::{
     chart::ChartBuilder,
     prelude::{Circle, EmptyElement, IntoDrawingArea, Text},
@@ -26,8 +18,7 @@ use plotters::{
 };
 use plotters_cairo::CairoBackend;
 use relm4::{
-    ComponentParts, ComponentSender, RelmObjectExt, RelmWidgetExt, WidgetTemplate,
-    binding::U32Binding, factory::FactoryHashMap,
+    ComponentParts, ComponentSender, RelmObjectExt, RelmWidgetExt, binding::BoolBinding, css,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -37,22 +28,22 @@ use std::{
 
 pub const DEFAULT_TEMP_RANGE: RangeInclusive<f32> = 20.0..=115.0;
 pub const DEFAULT_SPEED_RANGE: RangeInclusive<f32> = 0.0..=1.0;
-const DEFAULT_CHANGE_THRESHOLD: u64 = 2;
-const DEFAULT_AUTO_THRESHOLD: u64 = 0;
-const DEFAULT_SPINDOWN_DELAY_MS: u64 = 5000;
 
 const TEMPERATURE_DRAG_MARGIN: f32 = 4.0;
 const PERCENTAGE_DRAG_MARGIN: f32 = 0.04;
 
-pub(super) struct FanCurveFrame {
-    adjustments: FactoryHashMap<CurveSetting, AdjustmentRow<CurveSetting>>,
-    label_size_group: gtk::SizeGroup,
-    input_size_group: gtk::SizeGroup,
+pub fn fan_speed_range(fan: &FanStats) -> RangeInclusive<f32> {
+    fan.pwm_min
+        .zip(fan.pwm_max)
+        .map(|(min, max)| (min as f32 / f32::from(u8::MAX))..=(max as f32 / f32::from(u8::MAX)))
+        .unwrap_or(DEFAULT_SPEED_RANGE)
+}
+
+pub struct FanCurveEditor {
     /// PMFW fan control on AMD RDNA3+ with fixed length
     hw_based_fan_curve: bool,
     chart: Rc<ChartState>,
-    temp_keys: gtk::StringList,
-    current_temp_key: U32Binding,
+    global_settings_changed: BoolBinding,
 }
 
 struct ChartState {
@@ -61,27 +52,26 @@ struct ChartState {
     temperature_range: RefCell<RangeInclusive<f32>>,
 
     is_dragging: Cell<bool>,
-    /// Index of the point currently being dragged
     drag_point: Cell<Option<usize>>,
-    /// Where the point was last moved to
     drag_coord: Cell<Option<(f64, f64)>>,
 
-    /// Index of the point currently being hovered on
     hover_point: Cell<Option<usize>>,
-    /// Where the point was last hovered on
     hover_coord: Cell<Option<(f64, f64)>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum CurveSetting {
-    SpindownDelay,
-    ChangeThreshold,
-    AutoThreshold,
+#[derive(Debug)]
+pub struct FanCurveSetup {
+    pub curve: FanCurveMap,
+    pub hw_based: bool,
+    pub speed_range: RangeInclusive<f32>,
+    pub temperature_range: RangeInclusive<f32>,
 }
 
 #[derive(Debug)]
-pub(super) enum FanCurveFrameMsg {
-    Curve(CurveSetupMsg),
+pub enum FanCurveEditorMsg {
+    Show,
+    Hide,
+    Setup(FanCurveSetup),
     DragStart,
     DragUpdate(f64, f64),
     DragEnd,
@@ -90,56 +80,53 @@ pub(super) enum FanCurveFrameMsg {
     DefaultCurve,
 }
 
-#[derive(Debug)]
-pub(super) struct CurveSetupMsg {
-    pub curve: FanCurveMap,
-    pub hw_based: bool,
-    pub current_temperatures: IndexMap<TemperatureKey, TemperatureEntry>,
-    pub temperature_key: Option<TemperatureKey>,
-    pub speed_range: RangeInclusive<f32>,
-    pub temperature_range: RangeInclusive<f32>,
-    // Non-PMFW only
-    pub spindown_delay: Option<u64>,
-    pub change_threshold: Option<u64>,
-    /// Nvidia only
-    pub auto_threshold_supported: bool,
-    pub auto_threshold: Option<u64>,
-}
-
 #[relm4::component(pub)]
-impl relm4::Component for FanCurveFrame {
-    type Init = ();
-    type Input = FanCurveFrameMsg;
+impl relm4::Component for FanCurveEditor {
+    type Init = BoolBinding;
+    type Input = FanCurveEditorMsg;
     type Output = ();
     type CommandOutput = ();
 
     view! {
         #[root]
+        adw::Window {
+            set_application: Some(&relm4::main_application()),
+            set_hide_on_close: true,
+            set_default_size: (900, 600),
+            set_title: Some(&fl!(I18N, "fan-curve-editor")),
+
+            adw::ToolbarView {
+                add_top_bar = &adw::HeaderBar {},
+                set_content: Some(&content),
+            },
+        },
+
+        #[name = "content"]
         gtk::Box {
             set_orientation: gtk::Orientation::Vertical,
-            set_spacing: 5,
+            set_margin_all: 15,
+            set_spacing: 10,
 
             #[name = "drawing_area"]
             gtk::DrawingArea {
                 set_expand: true,
-                set_height_request: 350,
                 set_draw_func[chart = model.chart.clone()] => move |_, ctx, width, height| {
                     chart.draw_chart(ctx, width, height, PlotColorScheme::current());
                 },
 
                 add_controller = gtk::GestureClick {
                     connect_pressed[sender] => move |_, _, x, y| {
-                        sender.input(FanCurveFrameMsg::DragStart);
-                        sender.input(FanCurveFrameMsg::DragUpdate(x, y));
+                        sender.input(FanCurveEditorMsg::DragStart);
+                        sender.input(FanCurveEditorMsg::DragUpdate(x, y));
                     },
                     connect_released[sender] => move |_, _, _x, _y| {
-                        sender.input(FanCurveFrameMsg::DragEnd);
-                    }
+                        sender.input(FanCurveEditorMsg::DragEnd);
+                    },
                 },
 
                 add_controller = gtk::EventControllerMotion {
                     connect_motion[sender] => move |_, x, y| {
-                        sender.input(FanCurveFrameMsg::DragUpdate(x, y));
+                        sender.input(FanCurveEditorMsg::DragUpdate(x, y));
                     },
                 },
 
@@ -153,62 +140,50 @@ impl relm4::Component for FanCurveFrame {
 
             gtk::Box {
                 set_orientation: gtk::Orientation::Horizontal,
-                set_spacing: 5,
-                set_halign: gtk::Align::End,
+                set_spacing: 10,
 
                 gtk::Button {
                     set_icon_name: "list-add-symbolic",
-                    connect_clicked => FanCurveFrameMsg::AddPoint,
+                    connect_clicked => FanCurveEditorMsg::AddPoint,
                     #[watch]
                     set_visible: !model.hw_based_fan_curve,
                 },
 
                 gtk::Button {
                     set_icon_name: "list-remove-symbolic",
-                    connect_clicked => FanCurveFrameMsg::RemovePoint,
+                    connect_clicked => FanCurveEditorMsg::RemovePoint,
                     #[watch]
                     set_visible: !model.hw_based_fan_curve,
+                    #[watch]
+                    set_sensitive: model.chart.data.borrow().len() > 1,
                 },
 
-                gtk::Button {
-                    set_label: &fl!(I18N, "default-button"),
-                    connect_clicked => FanCurveFrameMsg::DefaultCurve,
-                },
-            },
-
-            gtk::Box {
-                set_orientation: gtk::Orientation::Horizontal,
-                add_css_class: "fan-control-option",
-                set_spacing: 5,
-                #[watch]
-                set_visible: model.temp_keys_available(),
-
-                gtk::Label {
-                    set_label: &fl!(I18N, "temperature-sensor"),
-                    set_size_group: &model.label_size_group,
-                    set_xalign: 0.0,
-                },
-
-                #[name = "temp_key_dropdown"]
-                gtk::DropDown {
-                    set_hexpand: true,
+                gtk::Box {
+                    set_orientation: gtk::Orientation::Horizontal,
+                    set_spacing: 10,
                     set_halign: gtk::Align::End,
-                    add_binding: (&model.current_temp_key, "selected"),
-                    set_model: Some(&model.temp_keys),
+                    set_hexpand: true,
+
+                    gtk::Button {
+                        set_label: &fl!(I18N, "default-button"),
+                        add_css_class: css::DESTRUCTIVE_ACTION,
+                        set_valign: gtk::Align::Center,
+                        #[watch]
+                        set_sensitive: *model.chart.data.borrow() != model.default_curve_points(),
+                        connect_clicked => FanCurveEditorMsg::DefaultCurve,
+                    },
+
+                    gtk::Button {
+                        set_label: &fl!(I18N, "apply-button"),
+                        add_binding: (&model.global_settings_changed, "sensitive"),
+                        add_css_class: css::SUGGESTED_ACTION,
+                        set_valign: gtk::Align::Center,
+                        connect_clicked => move |_| {
+                            APP_BROKER.send(AppMsg::ApplyChanges);
+                        },
+                    },
                 },
             },
-
-            model.adjustments.widget().clone() -> gtk::ListBox {
-                #[watch]
-                set_visible: !model.adjustments.is_empty(),
-            },
-        },
-
-        #[local_ref]
-        current_temp_key -> U32Binding {
-            connect_value_notify => move |_| {
-                APP_BROKER.send(AppMsg::SettingsChanged);
-            } @ temp_key_change_signal,
         },
     }
 
@@ -219,19 +194,11 @@ impl relm4::Component for FanCurveFrame {
     }
 
     fn init(
-        _init: Self::Init,
+        global_settings_changed: Self::Init,
         root: Self::Root,
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
-        let temp_keys = gtk::StringList::default();
-        let current_temp_key = U32Binding::new(0u32);
-
         let model = Self {
-            adjustments: FactoryHashMap::builder()
-                .launch(AdjustmentCard::init(()).content.clone())
-                .forward(APP_BROKER.sender(), |()| AppMsg::SettingsChanged),
-            label_size_group: gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal),
-            input_size_group: gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal),
             hw_based_fan_curve: false,
             chart: Rc::new(ChartState {
                 data: RefCell::default(),
@@ -243,11 +210,8 @@ impl relm4::Component for FanCurveFrame {
                 hover_coord: Cell::default(),
                 hover_point: Cell::default(),
             }),
-            temp_keys,
-            current_temp_key,
+            global_settings_changed,
         };
-
-        let current_temp_key = &model.current_temp_key;
         let widgets = view_output!();
 
         ComponentParts { model, widgets }
@@ -258,111 +222,29 @@ impl relm4::Component for FanCurveFrame {
         widgets: &mut Self::Widgets,
         msg: Self::Input,
         sender: ComponentSender<Self>,
-        _root: &Self::Root,
+        root: &Self::Root,
     ) {
         match msg {
-            FanCurveFrameMsg::Curve(msg) => {
+            FanCurveEditorMsg::Show => {
+                root.present();
+            }
+            FanCurveEditorMsg::Hide => {
+                root.set_visible(false);
+            }
+            FanCurveEditorMsg::Setup(msg) => {
                 *self.chart.data.borrow_mut() =
                     normalize_fan_curve(msg.curve, &msg.temperature_range, &msg.speed_range)
                         .collect();
                 *self.chart.speed_range.borrow_mut() = msg.speed_range;
-                *self.chart.temperature_range.borrow_mut() = msg.temperature_range.clone();
+                *self.chart.temperature_range.borrow_mut() = msg.temperature_range;
                 self.hw_based_fan_curve = msg.hw_based;
 
-                self.current_temp_key
-                    .block_signal(&widgets.temp_key_change_signal);
-
-                let mut temp_keys = msg
-                    .current_temperatures
-                    .into_iter()
-                    .filter(|(_, temp)| !temp.display_only)
-                    .map(|(key, _)| key)
-                    .collect::<Vec<_>>();
-                temp_keys.sort();
-
-                let selected_idx = msg
-                    .temperature_key
-                    .and_then(|current_key| temp_keys.iter().position(|key| *key == current_key))
-                    .or_else(|| {
-                        temp_keys
-                            .iter()
-                            .position(|key| *key == TemperatureKey::default())
-                    })
-                    .or(if temp_keys.is_empty() { None } else { Some(0) });
-
-                while self.temp_keys.n_items() > 0 {
-                    self.temp_keys.remove(0);
-                }
-                for key in temp_keys {
-                    self.temp_keys.append(&key.to_string());
-                }
-
-                if let Some(idx) = selected_idx {
-                    widgets.temp_key_dropdown.set_selected(idx as u32);
-                }
-
-                self.current_temp_key
-                    .unblock_signal(&widgets.temp_key_change_signal);
-                self.adjustments.clear();
-                if !msg.hw_based {
-                    self.adjustments.insert(
-                        CurveSetting::SpindownDelay,
-                        AdjustmentRowInit {
-                            title: glib::markup_escape_text(&fl!(I18N, "spindown-delay")).into(),
-                            value: msg.spindown_delay.unwrap_or(DEFAULT_SPINDOWN_DELAY_MS) as f64,
-                            upper: 30_000.0,
-                            step_increment: 10.0,
-                            page_increment: 10.0,
-                            title_tooltip: fl!(I18N, "spindown-delay-tooltip"),
-                            ..Default::default()
-                        },
-                    );
-                    self.adjustments.insert(
-                        CurveSetting::ChangeThreshold,
-                        AdjustmentRowInit {
-                            title: glib::markup_escape_text(&fl!(I18N, "speed-change-threshold"))
-                                .into(),
-                            value: msg.change_threshold.unwrap_or(DEFAULT_CHANGE_THRESHOLD) as f64,
-                            upper: 10.0,
-                            page_increment: 1.0,
-                            ..Default::default()
-                        },
-                    );
-                }
-                if msg.auto_threshold_supported && *msg.temperature_range.end() != 0.0 {
-                    self.adjustments.insert(
-                        CurveSetting::AutoThreshold,
-                        AdjustmentRowInit {
-                            title: glib::markup_escape_text(&fl!(I18N, "automatic-mode-threshold"))
-                                .into(),
-                            value: msg.auto_threshold.unwrap_or(DEFAULT_AUTO_THRESHOLD) as f64,
-                            upper: *msg.temperature_range.end() as f64,
-                            title_tooltip: fl!(I18N, "automatic-mode-threshold-tooltip"),
-                            page_increment: 5.0,
-                            ..Default::default()
-                        },
-                    );
-                }
-
-                let lower_label_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
-                let upper_label_group = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
-                for setting in self.adjustments.keys() {
-                    self.adjustments.send(
-                        setting,
-                        AdjustmentRowMsg::AddSizeGroup {
-                            label_group: self.label_size_group.clone(),
-                            input_group: self.input_size_group.clone(),
-                            lower_label_group: lower_label_group.clone(),
-                            upper_label_group: upper_label_group.clone(),
-                        },
-                    );
-                }
                 widgets.drawing_area.queue_draw();
             }
-            FanCurveFrameMsg::DragStart => {
+            FanCurveEditorMsg::DragStart => {
                 self.chart.is_dragging.set(true);
             }
-            FanCurveFrameMsg::DragUpdate(x, y) => {
+            FanCurveEditorMsg::DragUpdate(x, y) => {
                 self.chart.hover_coord.set(Some((x, y)));
 
                 if self.chart.is_dragging.get() {
@@ -371,12 +253,12 @@ impl relm4::Component for FanCurveFrame {
 
                 widgets.drawing_area.queue_draw();
             }
-            FanCurveFrameMsg::DragEnd => {
+            FanCurveEditorMsg::DragEnd => {
                 self.chart.drag_coord.take();
                 self.chart.drag_point.take();
                 self.chart.is_dragging.set(false);
             }
-            FanCurveFrameMsg::AddPoint => {
+            FanCurveEditorMsg::AddPoint => {
                 let temp_range = self.chart.temperature_range.borrow();
                 let speed_range = self.chart.speed_range.borrow();
 
@@ -387,7 +269,10 @@ impl relm4::Component for FanCurveFrame {
                     widgets,
                 );
             }
-            FanCurveFrameMsg::RemovePoint => {
+            FanCurveEditorMsg::RemovePoint => {
+                if self.chart.data.borrow().len() <= 1 {
+                    return;
+                }
                 self.edit_curve(
                     |curve| {
                         curve.pop();
@@ -395,74 +280,38 @@ impl relm4::Component for FanCurveFrame {
                     widgets,
                 );
             }
-            FanCurveFrameMsg::DefaultCurve => {
+            FanCurveEditorMsg::DefaultCurve => {
+                let default_points = self.default_curve_points();
+                if *self.chart.data.borrow() == default_points {
+                    return;
+                }
                 self.edit_curve(
                     |curve| {
-                        *curve = normalize_fan_curve(
-                            default_fan_curve(),
-                            &self.chart.temperature_range.borrow(),
-                            &self.chart.speed_range.borrow(),
-                        )
-                        .collect();
+                        *curve = default_points;
                     },
                     widgets,
                 );
-                for (setting, value) in [
-                    (CurveSetting::SpindownDelay, DEFAULT_SPINDOWN_DELAY_MS),
-                    (CurveSetting::ChangeThreshold, DEFAULT_CHANGE_THRESHOLD),
-                ] {
-                    if self.adjustments.get(&setting).is_some() {
-                        self.adjustments
-                            .send(&setting, AdjustmentRowMsg::SetValue(value as f64));
-                    }
-                }
             }
         }
         self.update_view(widgets, sender);
     }
 }
 
-impl FanCurveFrame {
+impl FanCurveEditor {
     pub fn get_curve(&self) -> FanCurveMap {
         self.chart.data.borrow().iter().copied().collect()
     }
 
-    pub fn spindown_delay(&self) -> u64 {
-        self.adjustments
-            .get(&CurveSetting::SpindownDelay)
-            .map(|row| row.get_value() as u64)
-            .unwrap_or(DEFAULT_SPINDOWN_DELAY_MS)
+    fn default_curve_points(&self) -> Vec<(i32, f32)> {
+        normalize_fan_curve(
+            default_fan_curve(),
+            &self.chart.temperature_range.borrow(),
+            &self.chart.speed_range.borrow(),
+        )
+        .collect()
     }
 
-    pub fn change_threshold(&self) -> u64 {
-        self.adjustments
-            .get(&CurveSetting::ChangeThreshold)
-            .map(|row| row.get_value() as u64)
-            .unwrap_or(DEFAULT_CHANGE_THRESHOLD)
-    }
-
-    pub fn temperature_key(&self) -> Option<TemperatureKey> {
-        if self.temp_keys_available() {
-            self.temp_keys
-                .string(self.current_temp_key.value())
-                .map(|obj| TemperatureKey::from(obj.as_str()))
-        } else {
-            None
-        }
-    }
-
-    pub fn auto_threshold(&self) -> Option<u64> {
-        self.adjustments
-            .get(&CurveSetting::AutoThreshold)
-            .and_then(|row| row.get_changed_value())
-            .map(|value| value as u64)
-    }
-
-    fn temp_keys_available(&self) -> bool {
-        !self.hw_based_fan_curve && self.temp_keys.n_items() > 1
-    }
-
-    fn edit_curve(&self, f: impl FnOnce(&mut Vec<(i32, f32)>), widgets: &FanCurveFrameWidgets) {
+    fn edit_curve(&self, f: impl FnOnce(&mut Vec<(i32, f32)>), widgets: &FanCurveEditorWidgets) {
         f(&mut self.chart.data.borrow_mut());
 
         widgets.drawing_area.queue_draw();
