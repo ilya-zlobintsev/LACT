@@ -36,12 +36,18 @@ const QUERY_NVAPI_GPU_CLOCK_CLIENT_CLK_VF_POINTS_GET_STATUS: u32 = 0x21537ad4;
 const QUERY_NVAPI_GPU_CLOCK_CLIENT_CLK_VF_POINTS_GET_INFO: u32 = 0x507b4b59;
 const QUERY_NVAPI_GPU_CLOCK_CLIENT_CLK_VF_POINTS_SET_CONTROL: u32 = 0x733e009;
 const QUERY_NVAPI_GPU_CLOCK_CLIENT_CLK_VF_POINTS_GET_CONTROL: u32 = 0x23f1b133;
+const QUERY_NVAPI_GPU_CLOCK_CLK_DOMAINS_GET_INFO: u32 = 0x57b5a5df;
+const QUERY_NVAPI_GPU_CLOCK_CLK_DOMAINS_GET_CONTROL: u32 = 0xf58938f5;
+const QUERY_NVAPI_GPU_CLOCK_CLK_DOMAINS_SET_CONTROL: u32 = 0xd14b69cf;
 const QUERY_NVAPI_GPU_REGISTER_OP: u32 = 0x2eb3c140;
 const QUERY_NVAPI_GPU_GET_ALL_CLOCKS: u32 = 0x1bd69f49;
 
 const REG_OFFSET_BLACKWELL_HOTSPOT_AGGREGATED: u32 = 0xad0aa0;
 
 pub const CLOCK_CLIENT_CLK_VF_POINT_TYPE_PROG: NvU32 = 0;
+const CLOCK_CLK_DOMAIN_TYPE_40_PROG: NvU32 = 0xA;
+const CLOCK_CLK_DOMAIN_TYPE_50_PROG_PHYSICAL: NvU32 = 0xF;
+const CLOCK_CLK_DELTA_VOLT_RAIL_MSVDD: usize = 1;
 
 pub struct NvApi {
     lib: libloading::Library,
@@ -240,6 +246,54 @@ impl NvApi {
             handle,
             &mut control,
             QUERY_NVAPI_GPU_CLOCK_CLIENT_CLK_VF_POINTS_SET_CONTROL,
+        )?;
+
+        Ok(())
+    }
+
+    pub unsafe fn clock_clk_domains_get_info(
+        &self,
+        handle: NvPhysicalGpuHandle,
+    ) -> anyhow::Result<ClockClkDomainsInfoV4> {
+        let mut data = ClockClkDomainsInfoV4::default();
+
+        self.physical_gpu_query(
+            handle,
+            &mut data,
+            QUERY_NVAPI_GPU_CLOCK_CLK_DOMAINS_GET_INFO,
+        )?;
+
+        Ok(data)
+    }
+
+    pub unsafe fn clock_clk_domains_get_control(
+        &self,
+        handle: NvPhysicalGpuHandle,
+        domain_mask: NvU32,
+    ) -> anyhow::Result<ClockClkDomainsControlV2> {
+        let mut data = ClockClkDomainsControlV2 {
+            domain_mask,
+            ..Default::default()
+        };
+
+        self.physical_gpu_query(
+            handle,
+            &mut data,
+            QUERY_NVAPI_GPU_CLOCK_CLK_DOMAINS_GET_CONTROL,
+        )?;
+
+        Ok(data)
+    }
+
+    pub unsafe fn clock_clk_domains_set_control(
+        &self,
+        handle: NvPhysicalGpuHandle,
+        mut control: ClockClkDomainsControlV2,
+    ) -> anyhow::Result<()> {
+        self.physical_gpu_query(
+            handle,
+            &mut control,
+            QUERY_NVAPI_GPU_CLOCK_CLK_DOMAINS_SET_CONTROL,
         )?;
 
         Ok(())
@@ -751,6 +805,205 @@ impl Default for ClockClientClkVfPointControlDataV1 {
 #[derive(Debug, Copy, Clone)]
 pub struct ClockClientClkVfPointControlProgV1 {
     pub freq_offset_khz: NvS32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct ClockClkDomainsInfoV4 {
+    pub version: NvU32,
+    rsvd0: NvU32,
+    pub domain_mask: NvU32,
+    rsvd1: [NvU8; 160],
+    pub domains: [ClockClkDomainInfoV4; 32],
+}
+
+impl Default for ClockClkDomainsInfoV4 {
+    fn default() -> Self {
+        Self {
+            version: make_version::<Self>(4),
+            rsvd0: 0,
+            domain_mask: 0,
+            rsvd1: [0; 160],
+            domains: [ClockClkDomainInfoV4::default(); 32],
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct ClockClkDomainInfo40ProgV4 {
+    rsvd: [NvU8; 0x36],
+    freq_delta_min_mhz: i16,
+    freq_delta_max_mhz: i16,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct ClockClkDomainInfo50ProgPhysicalV4 {
+    rsvd: [NvU8; 0x38],
+    freq_delta_min_mhz: i16,
+    freq_delta_max_mhz: i16,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+union ClockClkDomainInfoDataV4 {
+    v40_prog: ClockClkDomainInfo40ProgV4,
+    v50_prog_physical: ClockClkDomainInfo50ProgPhysicalV4,
+    raw: [NvU8; 0x428],
+}
+
+impl Default for ClockClkDomainInfoDataV4 {
+    fn default() -> Self {
+        Self { raw: [0; 0x428] }
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct ClockClkDomainInfoV4 {
+    pub type_: NvU32,
+    pub domain_id: NvU32,
+    data: ClockClkDomainInfoDataV4,
+}
+
+impl ClockClkDomainInfoV4 {
+    pub fn freq_offset_range_mhz(&self) -> Option<(i32, i32)> {
+        let (min, max) = unsafe {
+            match self.type_ {
+                CLOCK_CLK_DOMAIN_TYPE_40_PROG => (
+                    self.data.v40_prog.freq_delta_min_mhz,
+                    self.data.v40_prog.freq_delta_max_mhz,
+                ),
+                CLOCK_CLK_DOMAIN_TYPE_50_PROG_PHYSICAL => (
+                    self.data.v50_prog_physical.freq_delta_min_mhz,
+                    self.data.v50_prog_physical.freq_delta_max_mhz,
+                ),
+                _ => return None,
+            }
+        };
+        Some((i32::from(min), i32::from(max)))
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct ClockClkDelta {
+    freq_delta_khz: NvS32,
+    // [0] = NVVDD (core), [1] = MSVDD
+    volt_delta_uv: [NvS32; 4],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct ClockClkDomainsControlV2 {
+    pub version: NvU32,
+    rsvd0: NvU32,
+    pub domain_mask: NvU32,
+    rsvd1: [NvU8; 280],
+    pub domains: [ClockClkDomainControlV2; 32],
+}
+
+impl Default for ClockClkDomainsControlV2 {
+    fn default() -> Self {
+        Self {
+            version: make_version::<Self>(2),
+            rsvd0: 0,
+            domain_mask: 0,
+            rsvd1: [0; 280],
+            domains: [ClockClkDomainControlV2::default(); 32],
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct ClockClkDomainControl40Prog {
+    super_rsvd: [NvU8; 8],
+    deltas: ClockClkDelta,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct ClockClkDomainControl50ProgPhysical {
+    super_rsvd: [NvU8; 16],
+    deltas: ClockClkDelta,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+union ClockClkDomainControlDataV2 {
+    v40_prog: ClockClkDomainControl40Prog,
+    v50_prog_physical: ClockClkDomainControl50ProgPhysical,
+    raw: [NvU8; 512],
+}
+
+impl Default for ClockClkDomainControlDataV2 {
+    fn default() -> Self {
+        Self { raw: [0; 512] }
+    }
+}
+
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct ClockClkDomainControlV2 {
+    type_: NvU32,
+    rsvd: [NvU8; 256],
+    data: ClockClkDomainControlDataV2,
+}
+
+impl Default for ClockClkDomainControlV2 {
+    fn default() -> Self {
+        Self {
+            type_: 0,
+            rsvd: [0; 256],
+            data: ClockClkDomainControlDataV2::default(),
+        }
+    }
+}
+
+impl ClockClkDomainControlV2 {
+    fn deltas(&self, domain_type: NvU32) -> Option<&ClockClkDelta> {
+        unsafe {
+            match domain_type {
+                CLOCK_CLK_DOMAIN_TYPE_40_PROG => Some(&self.data.v40_prog.deltas),
+                CLOCK_CLK_DOMAIN_TYPE_50_PROG_PHYSICAL => Some(&self.data.v50_prog_physical.deltas),
+                _ => None,
+            }
+        }
+    }
+
+    fn deltas_mut(&mut self, domain_type: NvU32) -> Option<&mut ClockClkDelta> {
+        unsafe {
+            match domain_type {
+                CLOCK_CLK_DOMAIN_TYPE_40_PROG => Some(&mut self.data.v40_prog.deltas),
+                CLOCK_CLK_DOMAIN_TYPE_50_PROG_PHYSICAL => {
+                    Some(&mut self.data.v50_prog_physical.deltas)
+                }
+                _ => None,
+            }
+        }
+    }
+
+    pub fn freq_offset_khz(&self, domain_type: NvU32) -> Option<i32> {
+        Some(self.deltas(domain_type)?.freq_delta_khz)
+    }
+
+    pub fn set_freq_offset_khz(&mut self, domain_type: NvU32, value: i32) {
+        if let Some(deltas) = self.deltas_mut(domain_type) {
+            deltas.freq_delta_khz = value;
+        }
+    }
+
+    pub fn rail1_voltage_offset_uv(&self, domain_type: NvU32) -> Option<i32> {
+        Some(self.deltas(domain_type)?.volt_delta_uv[CLOCK_CLK_DELTA_VOLT_RAIL_MSVDD])
+    }
+
+    pub fn set_rail1_voltage_offset_uv(&mut self, domain_type: NvU32, value: i32) {
+        if let Some(deltas) = self.deltas_mut(domain_type) {
+            deltas.volt_delta_uv[CLOCK_CLK_DELTA_VOLT_RAIL_MSVDD] = value;
+        }
+    }
 }
 
 const REG_OP_FLAG_READ: c_uint = 1;
