@@ -321,11 +321,8 @@ impl OcPage {
                 .clocks_configuration,
         );
 
-        let secondary_clocks = self.secondary_clocks_frame.model().serialize();
-        clocks.clocks_configuration.xbar_clock_offset = secondary_clocks.xbar_clock_offset;
-        clocks.clocks_configuration.sys_clock_offset = secondary_clocks.sys_clock_offset;
-        clocks.clocks_configuration.xbar_voltage_offset = secondary_clocks.xbar_voltage_offset;
-        clocks.clocks_configuration.sys_voltage_offset = secondary_clocks.sys_voltage_offset;
+        clocks.clocks_configuration.nvidia_clock_domains =
+            self.secondary_clocks_frame.model().serialize();
 
         if !self.vf_curve_editor.model().is_empty() {
             clocks.clocks_configuration.nvidia_gpu_vf_curve =

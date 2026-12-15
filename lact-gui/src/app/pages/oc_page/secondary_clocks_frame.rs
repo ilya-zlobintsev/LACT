@@ -13,7 +13,7 @@ use crate::{
 };
 use adw::prelude::*;
 use i18n_embed_fl::fl;
-use lact_schema::ClocksTable;
+use lact_schema::{ClocksTable, config::NvidiaClockDomainsConfig};
 use relm4::{ComponentParts, ComponentSender, WidgetTemplate, factory::FactoryHashMap};
 use std::sync::Arc;
 
@@ -23,13 +23,6 @@ pub enum SecondaryClockSetting {
     SysClock,
     XbarVoltage,
     SysVoltage,
-}
-
-pub struct SecondaryClocksFrameSerialized {
-    pub xbar_clock_offset: Option<i32>,
-    pub sys_clock_offset: Option<i32>,
-    pub xbar_voltage_offset: Option<i32>,
-    pub sys_voltage_offset: Option<i32>,
 }
 
 struct SizeGroups {
@@ -172,7 +165,7 @@ impl relm4::SimpleComponent for SecondaryClocksFrame {
 }
 
 impl SecondaryClocksFrame {
-    pub fn serialize(&self) -> SecondaryClocksFrameSerialized {
+    pub fn serialize(&self) -> NvidiaClockDomainsConfig {
         let value = |setting| {
             self.rows
                 .get(&setting)
@@ -180,7 +173,7 @@ impl SecondaryClocksFrame {
                 .and_then(SettingRowValue::as_numeric)
                 .map(|value| value as i32)
         };
-        SecondaryClocksFrameSerialized {
+        NvidiaClockDomainsConfig {
             xbar_clock_offset: value(SecondaryClockSetting::XbarClock),
             sys_clock_offset: value(SecondaryClockSetting::SysClock),
             xbar_voltage_offset: value(SecondaryClockSetting::XbarVoltage),
