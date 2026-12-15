@@ -6,6 +6,7 @@ mod power_states;
 mod secondary_clocks_frame;
 mod vf_curve;
 
+use crate::CONFIG;
 use crate::app::components::gpu_stats_section::{
     GpuStat, GpuStatsSection, GpuStatsSectionConfig, GpuStatsSectionMsg,
 };
@@ -321,8 +322,10 @@ impl OcPage {
                 .clocks_configuration,
         );
 
-        clocks.clocks_configuration.nvidia_clock_domains =
-            self.secondary_clocks_frame.model().serialize();
+        if CONFIG.read().experimental_nvidia_secondary_clocks {
+            clocks.clocks_configuration.nvidia_clock_domains =
+                self.secondary_clocks_frame.model().serialize();
+        }
 
         if !self.vf_curve_editor.model().is_empty() {
             clocks.clocks_configuration.nvidia_gpu_vf_curve =

@@ -1,5 +1,5 @@
 use crate::{
-    APP_BROKER, I18N,
+    APP_BROKER, CONFIG, I18N,
     app::{
         components::{
             adjustment_card::AdjustmentCard,
@@ -99,7 +99,8 @@ impl relm4::SimpleComponent for SecondaryClocksFrame {
                 self.rows.clear();
                 self.size_groups = SizeGroups::default();
 
-                if let Some(ClocksTable::Nvidia(table)) = table.as_deref()
+                if CONFIG.read().experimental_nvidia_secondary_clocks
+                    && let Some(ClocksTable::Nvidia(table)) = table.as_deref()
                     && let Some(clock_domains) = table.clock_domains
                 {
                     for (setting, offset) in [
