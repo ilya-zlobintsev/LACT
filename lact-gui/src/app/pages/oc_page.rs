@@ -1,9 +1,9 @@
 mod card_layout;
+mod clock_domains_frame;
 mod clocks_frame;
 mod power_frame;
 mod power_profile_mode;
 mod power_states;
-mod secondary_clocks_frame;
 mod vf_curve;
 
 use crate::CONFIG;
@@ -18,6 +18,7 @@ use amdgpu_sysfs::gpu_handle::{
     PerformanceLevel, PowerLevelKind, power_profile_mode::PowerProfileModesTable,
 };
 use card_layout::{CardLayout, ColumnBias};
+use clock_domains_frame::{ClockDomainsFrame, ClockDomainsFrameMsg};
 use clocks_frame::{ClockDomain, ClocksFrame, ClocksFrameInit, ClocksFrameMsg};
 use indexmap::IndexMap;
 use lact_schema::config;
@@ -26,7 +27,6 @@ use power_frame::{PowerFrame, PowerFrameMsg, PowerFrameSerialized};
 use power_states::power_states_dialog::{PowerStatesDialog, PowerStatesDialogMsg};
 use relm4::binding::BoolBinding;
 use relm4::{ComponentController, ComponentParts, ComponentSender, RelmWidgetExt};
-use secondary_clocks_frame::{SecondaryClocksFrame, SecondaryClocksFrameMsg};
 use std::collections::HashSet;
 use std::sync::Arc;
 use vf_curve::{VfCurveEditor, VfCurveEditorInit, VfCurveEditorMsg};
@@ -38,7 +38,7 @@ pub struct OcPage {
     power_states_dialog: relm4::Controller<PowerStatesDialog>,
     gpu_clocks_frame: relm4::Controller<ClocksFrame>,
     vram_clocks_frame: relm4::Controller<ClocksFrame>,
-    secondary_clocks_frame: relm4::Controller<SecondaryClocksFrame>,
+    clock_domains_frame: relm4::Controller<ClockDomainsFrame>,
 
     vf_curve_editor: relm4::Controller<VfCurveEditor>,
 }
@@ -95,7 +95,7 @@ impl relm4::Component for OcPage {
                     ColumnBias::Left,  // Core
                     ColumnBias::Right, // VRAM
                     ColumnBias::Left,  // Power
-                    ColumnBias::Right, // Secondary Clocks
+                    ColumnBias::Right, // Clock Domains
                 ])),
                 set_valign: gtk::Align::Start,
 
@@ -111,7 +111,7 @@ impl relm4::Component for OcPage {
                     add_css_class: "oc-page-section",
                 },
 
-                model.secondary_clocks_frame.widget() {
+                model.clock_domains_frame.widget() {
                     add_css_class: "oc-page-section",
                 },
             },
@@ -167,7 +167,7 @@ impl relm4::Component for OcPage {
             power_states_dialog,
             gpu_clocks_frame,
             vram_clocks_frame,
-            secondary_clocks_frame: SecondaryClocksFrame::detach_default(),
+            clock_domains_frame: ClockDomainsFrame::detach_default(),
             vf_curve_editor,
         };
 
@@ -235,8 +235,8 @@ impl relm4::Component for OcPage {
                     table: table.clone(),
                     vf_curve_is_configured,
                 });
-                self.secondary_clocks_frame
-                    .emit(SecondaryClocksFrameMsg::Clocks(table.clone()));
+                self.clock_domains_frame
+                    .emit(ClockDomainsFrameMsg::Clocks(table.clone()));
                 self.vf_curve_editor.emit(VfCurveEditorMsg::Clocks(table));
             }
             OcPageMsg::ProfileModesTable(modes_table) => {
@@ -322,9 +322,9 @@ impl OcPage {
                 .clocks_configuration,
         );
 
-        if CONFIG.read().experimental_nvidia_secondary_clocks {
+        if CONFIG.read().experimental_nvidia_clock_domains {
             clocks.clocks_configuration.nvidia_clock_domains =
-                self.secondary_clocks_frame.model().serialize();
+                self.clock_domains_frame.model().serialize();
         }
 
         if !self.vf_curve_editor.model().is_empty() {

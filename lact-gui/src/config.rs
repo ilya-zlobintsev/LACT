@@ -33,7 +33,7 @@ pub struct UiConfig {
     #[serde(default)]
     pub experimental_nvidia_pstate_offsets: bool,
     #[serde(default)]
-    pub experimental_nvidia_secondary_clocks: bool,
+    pub experimental_nvidia_clock_domains: bool,
     pub language: Option<String>,
     pub window_size: Option<WindowSize>,
 }
@@ -50,7 +50,7 @@ impl Default for UiConfig {
             theme: AppTheme::Automatic,
             color_scheme: AppColorScheme::default(),
             experimental_nvidia_pstate_offsets: false,
-            experimental_nvidia_secondary_clocks: false,
+            experimental_nvidia_clock_domains: false,
             language: None,
             window_size: None,
         }

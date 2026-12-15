@@ -188,12 +188,12 @@ impl relm4::Component for PreferencesDialog {
                     },
 
                     adw::SwitchRow {
-                        set_title: &fl!(I18N, "nvidia-secondary-clocks"),
-                        set_subtitle: &fl!(I18N, "nvidia-secondary-clocks-description"),
-                        set_active: CONFIG.read().experimental_nvidia_secondary_clocks,
+                        set_title: &fl!(I18N, "nvidia-clock-domains"),
+                        set_subtitle: &fl!(I18N, "nvidia-clock-domains-description"),
+                        set_active: CONFIG.read().experimental_nvidia_clock_domains,
                         connect_active_notify => move |row| {
                             CONFIG.write().edit(|config| {
-                                config.experimental_nvidia_secondary_clocks = row.is_active();
+                                config.experimental_nvidia_clock_domains = row.is_active();
                             });
                             APP_BROKER.send(AppMsg::ExperimentalFeaturesChanged);
                         },

@@ -18,7 +18,7 @@ use relm4::{ComponentParts, ComponentSender, WidgetTemplate, factory::FactoryHas
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SecondaryClockSetting {
+pub enum ClockDomainSetting {
     XbarClock,
     SysClock,
     XbarVoltage,
@@ -44,33 +44,33 @@ impl Default for SizeGroups {
     }
 }
 
-pub struct SecondaryClocksFrame {
-    rows: FactoryHashMap<SecondaryClockSetting, SettingRow<SecondaryClockSetting>>,
+pub struct ClockDomainsFrame {
+    rows: FactoryHashMap<ClockDomainSetting, SettingRow<ClockDomainSetting>>,
     size_groups: SizeGroups,
 }
 
 #[derive(Debug)]
-pub enum SecondaryClocksFrameMsg {
+pub enum ClockDomainsFrameMsg {
     Clocks(Option<Arc<ClocksTable>>),
     Reset,
 }
 
 #[relm4::component(pub)]
-impl relm4::SimpleComponent for SecondaryClocksFrame {
+impl relm4::SimpleComponent for ClockDomainsFrame {
     type Init = ();
-    type Input = SecondaryClocksFrameMsg;
+    type Input = ClockDomainsFrameMsg;
     type Output = ();
 
     view! {
         PageSection {
-            set_name: fl!(I18N, "secondary-clocks-section"),
+            set_name: fl!(I18N, "clock-domains-section"),
             set_hide_visible_container: true,
             #[watch]
             set_visible: !model.rows.is_empty(),
 
             append_header = &gtk::Button {
                 set_label: &fl!(I18N, "default-button"),
-                connect_clicked => SecondaryClocksFrameMsg::Reset,
+                connect_clicked => ClockDomainsFrameMsg::Reset,
                 set_halign: gtk::Align::End,
                 set_hexpand: true,
             },
@@ -95,23 +95,20 @@ impl relm4::SimpleComponent for SecondaryClocksFrame {
 
     fn update(&mut self, msg: Self::Input, _sender: ComponentSender<Self>) {
         match msg {
-            SecondaryClocksFrameMsg::Clocks(table) => {
+            ClockDomainsFrameMsg::Clocks(table) => {
                 self.rows.clear();
                 self.size_groups = SizeGroups::default();
 
-                if CONFIG.read().experimental_nvidia_secondary_clocks
+                if CONFIG.read().experimental_nvidia_clock_domains
                     && let Some(ClocksTable::Nvidia(table)) = table.as_deref()
                     && let Some(clock_domains) = table.clock_domains
                 {
                     for (setting, offset) in [
                         (
-                            SecondaryClockSetting::XbarClock,
+                            ClockDomainSetting::XbarClock,
                             clock_domains.xbar_clock_offset,
                         ),
-                        (
-                            SecondaryClockSetting::SysClock,
-                            clock_domains.sys_clock_offset,
-                        ),
+                        (ClockDomainSetting::SysClock, clock_domains.sys_clock_offset),
                     ] {
                         if let Some(offset) = offset {
                             self.insert_row(
@@ -131,11 +128,11 @@ impl relm4::SimpleComponent for SecondaryClocksFrame {
 
                     for (setting, offset) in [
                         (
-                            SecondaryClockSetting::XbarVoltage,
+                            ClockDomainSetting::XbarVoltage,
                             clock_domains.xbar_voltage_offset,
                         ),
                         (
-                            SecondaryClockSetting::SysVoltage,
+                            ClockDomainSetting::SysVoltage,
                             clock_domains.sys_voltage_offset,
                         ),
                     ] {
@@ -156,7 +153,7 @@ impl relm4::SimpleComponent for SecondaryClocksFrame {
                     }
                 }
             }
-            SecondaryClocksFrameMsg::Reset => {
+            ClockDomainsFrameMsg::Reset => {
                 for setting in self.rows.keys() {
                     self.rows.send(setting, SettingRowMsg::Reset);
                 }
@@ -165,7 +162,7 @@ impl relm4::SimpleComponent for SecondaryClocksFrame {
     }
 }
 
-impl SecondaryClocksFrame {
+impl ClockDomainsFrame {
     pub fn serialize(&self) -> NvidiaClockDomainsConfig {
         let value = |setting| {
             self.rows
@@ -175,24 +172,24 @@ impl SecondaryClocksFrame {
                 .map(|value| value as i32)
         };
         NvidiaClockDomainsConfig {
-            xbar_clock_offset: value(SecondaryClockSetting::XbarClock),
-            sys_clock_offset: value(SecondaryClockSetting::SysClock),
-            xbar_voltage_offset: value(SecondaryClockSetting::XbarVoltage),
-            sys_voltage_offset: value(SecondaryClockSetting::SysVoltage),
+            xbar_clock_offset: value(ClockDomainSetting::XbarClock),
+            sys_clock_offset: value(ClockDomainSetting::SysClock),
+            xbar_voltage_offset: value(ClockDomainSetting::XbarVoltage),
+            sys_voltage_offset: value(ClockDomainSetting::SysVoltage),
         }
     }
 
-    fn insert_row(&mut self, setting: SecondaryClockSetting, mut control: AdjustmentInit) {
+    fn insert_row(&mut self, setting: ClockDomainSetting, mut control: AdjustmentInit) {
         control.lower_label_group = Some(self.size_groups.lower_label.clone());
         control.upper_label_group = Some(self.size_groups.upper_label.clone());
         self.rows.insert(
             setting,
             SettingRowInit {
                 title: match setting {
-                    SecondaryClockSetting::XbarClock => fl!(I18N, "xbar-clock-offset"),
-                    SecondaryClockSetting::SysClock => fl!(I18N, "sys-clock-offset"),
-                    SecondaryClockSetting::XbarVoltage => fl!(I18N, "xbar-voltage-offset"),
-                    SecondaryClockSetting::SysVoltage => fl!(I18N, "sys-voltage-offset"),
+                    ClockDomainSetting::XbarClock => fl!(I18N, "xbar-clock-offset"),
+                    ClockDomainSetting::SysClock => fl!(I18N, "sys-clock-offset"),
+                    ClockDomainSetting::XbarVoltage => fl!(I18N, "xbar-voltage-offset"),
+                    ClockDomainSetting::SysVoltage => fl!(I18N, "sys-voltage-offset"),
                 },
                 label_group: Some(self.size_groups.label.clone()),
                 input_group: Some(self.size_groups.input.clone()),
