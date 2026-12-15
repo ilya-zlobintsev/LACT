@@ -6,7 +6,7 @@ experimental-features = Experimental Features
 nvidia-pstate-offsets = NVIDIA per-P-state offsets
 nvidia-pstate-offsets-description = Expose offsets for non-P0 states. Disabled by default because no known device/driver version supports it.
 nvidia-clock-domains = NVIDIA clock domains
-nvidia-clock-domains-description = XBAR/SYS/MSVDD offsets. Tested on limited selection on the hardware and uses undocumented ABI
+nvidia-clock-domains-description = XBAR/SYS/MSVDD offsets. Tested on a limited selection of hardware and uses an undocumented ABI.
 
 info-page = Hardware Info
 oc-page = Overclocking
