@@ -157,7 +157,6 @@ vram-pstates = Стања напајања ВРАМ
 pstates-manual-needed = Ниво учинка мора бити постављен на „ручно“ да би се окинула стања напајања
 enable-pstate-config = Омогући поставку стања напајања
 show-historical-charts = Прикажи графике
-show-process-monitor = Прикажи монитор процеса
 generate-debug-snapshot = Направи снимак стања за отклањање грешака
 dump-vbios = Избаци ВБИОС
 reset-all-config = Врати све поставке
