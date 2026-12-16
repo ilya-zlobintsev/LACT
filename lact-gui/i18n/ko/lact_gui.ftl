@@ -27,7 +27,7 @@ cache-info = 캐쉬 정보
 hw-ip-info = 하드웨어 IP 정보
 hw-queues = 큐
 amd-cache-desc =
-    { $size } L{ $level } { $types } 캐시 { $shared ->
+    { $size } L{ $level } { $types } 캐쉬 { $shared ->
         [1] 각 CU에 로컬
        *[other] { $shared }개 CU 간 공유
     }
@@ -160,7 +160,6 @@ pstates-manual-needed = P-상태 구성을 활성화하려면, 성능 수준은 
 enable-pstate-config = P-상태 구성
 menu = 메뉴
 show-historical-charts = 그래프 표시
-show-process-monitor = 프로세스 모니터 표시
 generate-debug-snapshot = 디버그 스냅샷 생성
 dump-vbios = VBIOS 덤프
 reset-all-config = 전체 구성 초기화
@@ -318,3 +317,4 @@ uma-carveout = UMA 독점 크기
 uma-carveout-caption = 전용 VRAM으로 제공된 메모리 용량. 적용하려면 재시작이 필요합니다.
 enable-locked-clocks = 클럭 잠금
 pcie-speed = PCIe 링크 속도
+process-monitor-page = 프로세스 모니터
