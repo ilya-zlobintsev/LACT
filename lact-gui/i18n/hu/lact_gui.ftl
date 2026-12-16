@@ -141,7 +141,6 @@ vram-pstates = VRAM teljesítményállapotok
 pstates-manual-needed = A teljesítményszintnek „kézi” módban kell lennie, hogy a teljesítmény-állapotok kapcsolhatók legyenek
 enable-pstate-config = Teljesítményállapot-beállítás bekapcsolása
 show-historical-charts = Diagramok megjelenítése
-show-process-monitor = Folyamatfigyelő megjelenítése
 generate-debug-snapshot = Hibakeresési pillanatkép előállítása
 dump-vbios = VBIOS kimentése
 reset-all-config = Összes beállítás visszaállítása

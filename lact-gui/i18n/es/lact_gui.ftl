@@ -189,7 +189,6 @@ vram-pstates = Estados de Energía VRAM
 pstates-manual-needed = Nivel de rendimiento debe ajustarse en 'manual' para conmutar los estados de energía
 enable-pstate-config = Habilitar configuración de estado de energía
 show-historical-charts = Mostrar Gráficos
-show-process-monitor = Mostrar Monitor de Proceso
 generate-debug-snapshot = Generar Capturas Depuradoras
 gpu-clock-offset = Desplazamiento de Reloj GPU (MHz)
 max-gpu-voltage = Voltaje GPU Máximo (mV)

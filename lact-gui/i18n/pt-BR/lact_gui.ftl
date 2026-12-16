@@ -173,7 +173,6 @@ generate-debug-snapshot = Gerar snapshot de depuração
 dump-vbios = Exportar VBIOS
 reset-all-config = Redefinir todas configurações
 stats-update-interval = Intervalo de atualização (ms)
-show-process-monitor = Mostrar monitor de processos
 temperature-sensor = Sensor de temperatura
 spindown-delay = Atraso da desaceleração (ms)
 spindown-delay-tooltip = Por quanto tempo a GPU precisa permanecer em uma temperatura mais baixa antes de desacelerar a ventoinha

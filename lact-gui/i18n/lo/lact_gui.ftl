@@ -151,7 +151,6 @@ vram-pstates = ສະຖານະພະລັງງານ VRAM
 pstates-manual-needed = ຕ້ອງຕັ້ງລະດັບປະສິດທິພາບເປັນ 'ກຳນົດເອງ' ເພື່ອເປີດ-ປິດ ສະຖານະພະລັງງານ
 enable-pstate-config = ເປີດໃຊ້ການຕັ້ງຄ່າສະຖານະພະລັງງານ
 show-historical-charts = ສະແດງກຣາຟ
-show-process-monitor = ສະແດງການຕິດຕາມໂປຣເຊສ
 generate-debug-snapshot = ສ້າງຂໍ້ມູນດີບັກ (Debug Snapshot)
 dump-vbios = ດຶງຂໍ້ມູນ VBIOS (Dump VBIOS)
 reset-all-config = ຣີເຊັດການຕັ້ງຄ່າທັງໝົດ
