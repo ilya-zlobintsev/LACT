@@ -100,11 +100,11 @@ amd-oc-description =
             Pašreizējā sistēma netiek atpazīta kā atbalstīta automātiskai overdrive konfigurēšanai.
             Varat mēģināt iespējot pārtaktēšanu no LACT, taču, lai tā stātos spēkā, var būt nepieciešama manuāla initramfs izveide no jauna.
             Ja tas neizdodas, rezerves variants ir pievienot <b>amdgpu.ppfeaturemask=0xffffffff</b> kā sāknēšanas parametru sāknētājā.
-       *[other] Šī opcija pārslēgs AMD overdrive atbalstu, izveidojot failu <b>{ $path }</b> un atjauninot initramfs.
+       *[other] Šī opcija pārslēgs AMD overdrive atbalstu, izveidojot datni <b>{ $path }</b> un atjauninot initramfs.
     }
 
     Sīkāku informāciju skatiet <a href="https://github.com/ilya-zlobintsev/LACT/wiki/Overclocking-(AMD)">vikivietnē</a>.
-enable-amd-oc-description = Tas iespējos amdgpu draivera overdrive funkciju, izveidojot failu <b>{ $path }</b> un atjauninot initramfs. Vai tiešām vēlaties to darīt?
+enable-amd-oc-description = Tas iespējos amdgpu draivera overdrive funkciju, izveidojot datni <b>{ $path }</b> un atjauninot initramfs. Vai tiešām vēlaties to darīt?
 disable-amd-oc = Atspējot AMD pārtaktēšanu
 enable-amd-oc = Iespējot AMD pārtaktēšanu
 disable-amd-oc-description = Tas nākamajā pārstartēšanā atspējos AMD pārtaktēšanas atbalstu (overdrive).
@@ -214,7 +214,6 @@ pstates-manual-needed = Lai iespējotu P stāvokļu konfigurāciju, veiktspējas
 enable-pstate-config = P stāvokļu konfigurācija
 menu = Izvēlne
 show-historical-charts = Rādīt grafikus
-show-process-monitor = Rādīt procesu uzraugu
 generate-debug-snapshot = Izveidot atkļūdošanas momentuzņēmumu
 dump-vbios = Izmest VBIOS
 reset-all-config = Atiestatīt visu konfigurāciju
@@ -268,7 +267,7 @@ displays-missing = Displeji nav atrasti
 settings-profile = Iestatījumu profils
 auto-switch-profiles = Pārslēgt automātiski
 add-profile = Pievienot jaunu profilu
-import-profile = Importēt profilu no faila
+import-profile = Importēt profilu no datnes
 create-profile = Izveidot profilu
 name = Nosaukums
 profile-copy-from = Kopēt iestatījumus no:
@@ -284,7 +283,7 @@ edit-rules = Rediģēt kārtulas
 edit-rule = Rediģēt kārtulu
 remove-rule = Noņemt kārtulu
 profile-rules = Profila kārtulas
-export-to-file = Eksportēt failā
+export-to-file = Eksportēt datnē
 profile-activation = Aktivizēšana
 profile-hooks = Āķi
 profile-activation-desc = Aktivizēt profilu '{ $name }', kad:
@@ -317,3 +316,5 @@ color-scheme-light = Gaiša
 color-scheme-dark = Tumša
 crash-page-title = Lietotne avarēja
 exit = Iziet
+process-monitor-page = Procesu uzraugs
+pcie-speed = PCIe saites ātrums
