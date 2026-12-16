@@ -164,7 +164,6 @@ amd-oc-description =
 
     Sprawdź <a href="https://github.com/ilya-zlobintsev/LACT/wiki/Overclocking-(AMD)">wiki</a> po więcej informacji.
 profile-activation = Aktywacja
-show-process-monitor = Pokaż monitor procesu
 apply-button = Zastosuj
 revert-button = Cofnij
 vram-usage = Użycie VRAM:
