@@ -77,6 +77,7 @@ pub enum FanCurveEditorMsg {
     DragEnd,
     AddPoint,
     RemovePoint,
+    DeletePoint,
     DefaultCurve,
 }
 
@@ -122,6 +123,13 @@ impl relm4::Component for FanCurveEditor {
                     connect_released[sender] => move |_, _, _x, _y| {
                         sender.input(FanCurveEditorMsg::DragEnd);
                     },
+                },
+
+                add_controller = gtk::GestureClick {
+                    set_button: gdk::BUTTON_SECONDARY,
+                    connect_pressed[sender] => move |_, _, _, _| {
+                        sender.input(FanCurveEditorMsg::DeletePoint);
+                    }
                 },
 
                 add_controller = gtk::EventControllerMotion {
@@ -279,6 +287,21 @@ impl relm4::Component for FanCurveEditor {
                     },
                     widgets,
                 );
+            }
+            FanCurveEditorMsg::DeletePoint => {
+                if !self.hw_based_fan_curve
+                    && !self.chart.is_dragging.get()
+                    && let Some(index) = self.chart.hover_point.get()
+                {
+                    self.edit_curve(
+                        |curve| {
+                            if index < curve.len() {
+                                curve.remove(index);
+                            }
+                        },
+                        widgets,
+                    );
+                }
             }
             FanCurveEditorMsg::DefaultCurve => {
                 let default_points = self.default_curve_points();
