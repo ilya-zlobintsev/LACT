@@ -84,6 +84,9 @@ impl FanCurveExt for FanCurve {
     }
 
     fn validate(&self) -> anyhow::Result<()> {
+        if self.0.is_empty() {
+            return Err(anyhow!("Cannot use empty fan curve"));
+        }
         for percentage in self.0.values() {
             if !(0.0..=1.0).contains(percentage) {
                 return Err(anyhow!("Fan speed percentage must be between 0 and 1"));
