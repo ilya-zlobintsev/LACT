@@ -95,7 +95,7 @@ impl relm4::factory::FactoryComponent for InfoRowItem {
     type Init = Self;
     type ParentWidget = gtk::FlowBox;
     type CommandOutput = ();
-    type Input = ();
+    type Input = String;
     type Output = ();
 
     fn init_model(
@@ -110,9 +110,14 @@ impl relm4::factory::FactoryComponent for InfoRowItem {
         InfoRow {
             set_selectable: true,
             set_name: self.name.clone(),
+            #[watch]
             set_value: self.value.clone(),
             set_info_text: self.note.unwrap_or_default(),
         }
+    }
+
+    fn update(&mut self, new_value: Self::Input, _sender: relm4::prelude::FactorySender<Self>) {
+        self.value = new_value;
     }
 }
 

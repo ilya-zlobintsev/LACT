@@ -45,6 +45,7 @@ expression: device_info
         "vendor_id": "8086"
       }
     },
+    "vram_size": 12809404416,
     "vulkan_instances": [
       {
         "api_version": "1.4.354",

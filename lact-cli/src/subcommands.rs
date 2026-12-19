@@ -28,9 +28,8 @@ pub async fn info(ctx: CliContext<'_>) -> Result<()> {
     println!("{}", "=".repeat(gpu_line.len()));
 
     let info = ctx.client.get_device_info(&id, Some(false)).await?;
-    let stats = ctx.client.get_device_stats(&id).await?;
 
-    let elements = info.info_elements(Some(&stats));
+    let elements = info.info_elements();
     for (name, value) in elements {
         if let Some(value) = value {
             println!("{name}: {value}");

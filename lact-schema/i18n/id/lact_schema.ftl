@@ -18,6 +18,5 @@ l2-cache = Cache L2
 l3-cache = Cache L3
 rebar = Resizable BAR
 cpu-vram = VRAM yang Dapat Diakses CPU
-pcie-speed = Kecepatan Tautan PCIe
 enabled = Diaktifkan
 disabled = Dinonaktifkan

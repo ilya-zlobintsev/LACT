@@ -18,7 +18,6 @@ l2-cache = L2 Önbellek
 l3-cache = L3 Önbellek
 rebar = Yeniden Boyutlandırılabilir BAR
 cpu-vram = CPU Tarafından Erişilebilir VRAM
-pcie-speed = PCIe Bağlantı Hızı
 
 enabled = Etkin
 disabled = Devre dışı

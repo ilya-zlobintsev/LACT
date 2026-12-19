@@ -83,3 +83,4 @@ unknown-throttling = לא ידוע
 missing-stat = לא זמין
 performance-level-auto = אוטומטי
 performance-level-manual = ידני
+pcie-speed = מהירות קישור PCIe

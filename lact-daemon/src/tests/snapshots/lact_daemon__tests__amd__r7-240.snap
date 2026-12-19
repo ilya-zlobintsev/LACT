@@ -32,6 +32,7 @@ expression: device_info
       }
     },
     "vbios_version": "13-C86901_216",
+    "vram_size": 2147483648,
     "vulkan_instances": []
   },
   "pci_info": {
@@ -53,6 +54,7 @@ expression: device_info
     "vram": []
   },
   "stats": {
+    "active_pcie_link_speed": "5.0 GT/s PCIe",
     "clockspeed": {
       "gpu_clockspeed": 400,
       "sensors": {},

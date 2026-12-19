@@ -18,6 +18,5 @@ l2-cache = Mezipaměť 2. úrovně
 l3-cache = Mezipaměť 3. úrovně
 rebar = BAR s měnitelnou velikostí
 cpu-vram = Videopaměť přístupná procesoru
-pcie-speed = Rychlost linky PCIe
 enabled = Zapnuto
 disabled = Vypnuto

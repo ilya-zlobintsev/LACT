@@ -20,7 +20,7 @@ serde = { workspace = true, features = ["rc"] }
 serde_with = { workspace = true }
 serde_json = { workspace = true }
 tracing-subscriber = { workspace = true }
-nix = { workspace = true, features = ["user", "fs", "ioctl", "socket"] }
+nix = { workspace = true, features = ["user", "fs", "ioctl", "socket", "signal"] }
 jiff = { workspace = true }
 tokio = { workspace = true, features = [
     "rt",
@@ -53,7 +53,7 @@ libcopes = "1.0.0"
 libloading = "0.9.1"
 
 ureq = { version = "3.5.2", features = ["json", "rustls"] }
-libdisplay-info = { version= "0.3.0", optional = true }
+libdisplay-info = { git = "https://github.com/PolyMeilex/libdisplay-info-rs", branch = "libdisplay-0.4", optional = true }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }

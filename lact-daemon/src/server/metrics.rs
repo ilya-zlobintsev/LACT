@@ -51,7 +51,7 @@ pub fn setup(handler: Handler, config: config::Metrics) {
                             resource: Resource {
                                 attributes: vec![Attribute {
                                     key: "service.name",
-                                    value: Value::String("LACT"),
+                                    value: Value::string("LACT"),
                                 }],
                             },
                             scope_metrics: vec![ScopeMetric {
@@ -116,11 +116,11 @@ fn collect_metrics<'a>(
     let base_attrs = vec![
         Attribute {
             key: "gpu_id",
-            value: Value::String(gpu_id),
+            value: Value::string(gpu_id),
         },
         Attribute {
             key: "gpu_name",
-            value: Value::String(gpu_name),
+            value: Value::string(gpu_name),
         },
     ];
 
@@ -161,7 +161,7 @@ fn collect_metrics<'a>(
         let mut temp_attrs = base_attrs.clone();
         temp_attrs.push(Attribute {
             key: "sensor",
-            value: Value::String(key),
+            value: Value::string(key.to_string()),
         });
 
         if let Some(current) = temp.value.current {
@@ -191,7 +191,7 @@ fn collect_metrics<'a>(
         let mut attrs = base_attrs.clone();
         attrs.push(Attribute {
             key: "clockspeed_type",
-            value: Value::String("gpu_current"),
+            value: Value::string("gpu_current"),
         });
 
         metrics.push(make_metric(
@@ -208,7 +208,7 @@ fn collect_metrics<'a>(
         let mut attrs = base_attrs.clone();
         attrs.push(Attribute {
             key: "clockspeed_type",
-            value: Value::String("gpu_target"),
+            value: Value::string("gpu_target"),
         });
 
         metrics.push(make_metric(
@@ -225,7 +225,7 @@ fn collect_metrics<'a>(
         let mut attrs = base_attrs.clone();
         attrs.push(Attribute {
             key: "clockspeed_type",
-            value: Value::String("memory"),
+            value: Value::string("memory"),
         });
 
         metrics.push(make_metric(

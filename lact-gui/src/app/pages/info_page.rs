@@ -19,6 +19,7 @@ pub struct InformationPage {
     values_list: FactoryVecDeque<InfoRowItem>,
     cache_list: FactoryVecDeque<CacheRow>,
     ip_list: FactoryVecDeque<AmdIpRow>,
+
     device_info: Option<Arc<DeviceInfo>>,
     device_stats: Option<Arc<DeviceStats>>,
 }
@@ -115,24 +116,25 @@ impl relm4::SimpleComponent for InformationPage {
         match msg {
             PageUpdate::Info(device_info) => {
                 self.device_info = Some(device_info);
+                self.update_items_full();
             }
             PageUpdate::Stats(device_stats) => {
                 self.device_stats = Some(device_stats);
             }
         }
-        self.update_items();
+        self.update_stats();
     }
 }
 
 impl InformationPage {
-    fn update_items(&mut self) {
+    fn update_items_full(&mut self) {
         let mut values_list = self.values_list.guard();
         values_list.clear();
         let mut cache_list = self.cache_list.guard();
         cache_list.clear();
 
         if let Some(info) = &self.device_info {
-            for (name, value) in info.info_elements(self.device_stats.as_deref()) {
+            for (name, value) in info.info_elements() {
                 if let Some(value) = value {
                     let note = if name == "Card Model" && !value.starts_with("Unknown ") {
                         Some(
@@ -194,6 +196,38 @@ impl InformationPage {
 
                 for ip_info in &drm_info.amd_ip_info {
                     ip_list.push_back(ip_info.clone());
+                }
+            }
+        }
+    }
+
+    fn update_stats(&mut self) {
+        if let Some(info) = &self.device_info
+            && let Some(stats) = &self.device_stats
+        {
+            let current_link_speed = stats
+                .active_pcie_link_speed
+                .as_ref()
+                .or(info.link_info.current_speed.as_ref());
+
+            if let (Some(max_link_speed), Some(max_link_width)) =
+                (&info.link_info.max_speed, &info.link_info.max_width)
+                && let (Some(current_link_speed), Some(current_link_width)) =
+                    (&current_link_speed, &info.link_info.current_width)
+            {
+                let name = fl!(I18N, "pcie-speed");
+                let value = format!(
+                    "{current_link_speed} x{current_link_width} (Max: {max_link_speed} x{max_link_width})"
+                );
+
+                if let Some(idx) = self.values_list.iter().position(|item| item.name == name) {
+                    self.values_list.send(idx, value);
+                } else {
+                    self.values_list.guard().push_back(InfoRowItem {
+                        name,
+                        value,
+                        note: None,
+                    });
                 }
             }
         }

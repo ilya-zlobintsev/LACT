@@ -17,7 +17,6 @@ vram-type = Tipo VRAM
 isa = Set Di Istruzioni
 l1-cache-per-cu = Cache L1 (Per CU)
 hardware-count = Conteggio { $name }
-pcie-speed = Velocità Collegamento PCIe
 compute-units = Unità Di Calcolo
 disabled = Disabilitato
 rebar = BAR Ridimensionabile

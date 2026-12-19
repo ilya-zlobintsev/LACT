@@ -188,6 +188,7 @@ expression: device_info
       }
     },
     "vbios_version": "113-410XT-UO4",
+    "vram_size": 8573157376,
     "vulkan_instances": [
       {
         "api_version": "1.4.354",
@@ -1643,6 +1644,7 @@ expression: device_info
     ]
   },
   "stats": {
+    "active_pcie_link_speed": "16.0 GT/s PCIe",
     "active_power_states": {
       "core": {
         "Index": 1
