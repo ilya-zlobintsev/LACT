@@ -43,6 +43,8 @@ fn init_test_app() -> gtk::Application {
 
 #[gtk::test]
 async fn snapshot_app() {
+    adw::init().unwrap();
+
     let _guard = TOKIO_RT.enter();
     let app = init_test_app();
 
@@ -65,7 +67,7 @@ async fn snapshot_app() {
         std::env::set_var("_LACT_DRM_SYSFS_PATH", test_data_dir.to_str().unwrap());
     }
 
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
 
     insta::assert_binary_snapshot!("screenshot-main.png", widget_to_png(widget));
 

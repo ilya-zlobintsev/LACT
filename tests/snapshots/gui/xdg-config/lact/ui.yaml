@@ -1,0 +1,7 @@
+selected_tab: thermals_page
+selected_gpu: 1002:73BF-1DA2:440E-0000:0c:00.0
+stats_poll_interval_ms: 500
+gpus: {}
+theme: automatic
+color_scheme: Auto
+experimental_nvidia_pstate_offsets: false

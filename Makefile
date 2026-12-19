@@ -50,3 +50,13 @@ update-vulkan-schema:
 .PHONY: update-nvidia-headers
 update-nvidia-headers:
 	cd lact-daemon/include/nvidia && ./update_kernel_files.sh
+
+.PHONY: run-ui-tests
+run-ui-tests: export GDK_DEBUG := default-settings
+run-ui-tests: export GSETTINGS_BACKEND := memory
+run-ui-tests: export GDK_SCALE := 1
+run-ui-tests: export GDK_DPI_SCALE := 1
+run-ui-tests: export XDG_CONFIG_HOME := $(CURDIR)/tests/snapshots/gui/xdg-config
+run-ui-tests: export XDG_DATA_HOME := $(CURDIR)/tests/snapshots/gui/xdg-data
+run-ui-tests:
+	env -u GTK_THEME cargo insta test --features gtk-tests -p lact-gui
