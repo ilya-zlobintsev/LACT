@@ -62,5 +62,5 @@ pub enum AppMsg {
     Quit,
 
     #[cfg(all(test, feature = "gtk-tests"))]
-    SelectPage(String),
+    SelectPage(super::pages::PageId),
 }

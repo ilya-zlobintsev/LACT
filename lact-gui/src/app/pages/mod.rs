@@ -21,6 +21,16 @@ pub enum PageId {
 }
 
 impl PageId {
+    #[cfg(feature = "gtk-tests")]
+    pub const NAVIGATABLE: &[Self] = &[
+        Self::Info,
+        Self::Oc,
+        Self::Thermals,
+        Self::Software,
+        Self::Displays,
+        Self::ProcessMonitor,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Info => "info_page",

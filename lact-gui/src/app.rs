@@ -959,8 +959,8 @@ impl AppModel {
             }
 
             #[cfg(all(test, feature = "gtk-tests"))]
-            AppMsg::SelectPage(name) => {
-                widgets.root_stack.set_visible_child_name(&name);
+            AppMsg::SelectPage(page) => {
+                widgets.root_stack.set_visible_child_name(page.as_str());
             }
         }
         Ok(())

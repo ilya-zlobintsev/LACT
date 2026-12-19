@@ -17,7 +17,7 @@ use std::{cell::OnceCell, path::PathBuf, sync::LazyLock, time::Duration};
 
 use crate::{
     APP_ID,
-    app::{AppModel, msg::AppMsg},
+    app::{AppModel, msg::AppMsg, pages::PageId},
 };
 
 static TOKIO_RT: LazyLock<tokio::runtime::Runtime> =
@@ -69,15 +69,14 @@ async fn snapshot_app() {
 
     tokio::time::sleep(Duration::from_millis(500)).await;
 
-    insta::assert_binary_snapshot!("screenshot-main.png", widget_to_png(widget));
-
-    app_controller.emit(AppMsg::SelectPage("oc_page".to_owned()));
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    insta::assert_binary_snapshot!("screenshot-oc.png", widget_to_png(widget));
-
-    app_controller.emit(AppMsg::SelectPage("thermals_page".to_owned()));
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    insta::assert_binary_snapshot!("screenshot-thermals.png", widget_to_png(widget));
+    for page_id in PageId::NAVIGATABLE {
+        app_controller.emit(AppMsg::SelectPage(*page_id));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        insta::assert_binary_snapshot!(
+            &format!("screenshot-{}.png", page_id.as_str()),
+            widget_to_png(widget)
+        );
+    }
 }
 
 fn widget_to_png(widget: &impl IsA<gtk::Widget>) -> Vec<u8> {

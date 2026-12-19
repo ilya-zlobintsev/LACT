@@ -56,7 +56,8 @@ run-ui-tests: export GDK_DEBUG := default-settings
 run-ui-tests: export GSETTINGS_BACKEND := memory
 run-ui-tests: export GDK_SCALE := 1
 run-ui-tests: export GDK_DPI_SCALE := 1
-run-ui-tests: export XDG_CONFIG_HOME := $(CURDIR)/tests/snapshots/gui/xdg-config
-run-ui-tests: export XDG_DATA_HOME := $(CURDIR)/tests/snapshots/gui/xdg-data
 run-ui-tests:
+	@tmp=$$(mktemp -d); \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	XDG_CONFIG_HOME="$$tmp/config" XDG_DATA_HOME="$$tmp/data" XDG_CACHE_HOME="$$tmp/cache" \
 	env -u GTK_THEME cargo insta test --features gtk-tests -p lact-gui
