@@ -1,3 +1,4 @@
+use adw::prelude::AdwApplicationWindowExt as _;
 use gtk::{
     gdk::{self, prelude::TextureExt as _},
     gio::{self, prelude::ApplicationExt as _},
@@ -19,6 +20,13 @@ use crate::{
     APP_ID,
     app::{AppModel, msg::AppMsg, pages::PageId},
 };
+
+const UI_SNAPSHOT_DEVICES: &[&str] = &[
+    "amd/rx5700xt",
+    "amd/rx7900xtx",
+    "amd/rx9070xt",
+    "intel/b580",
+];
 
 static TOKIO_RT: LazyLock<tokio::runtime::Runtime> =
     LazyLock::new(|| tokio::runtime::Runtime::new().unwrap());
@@ -54,28 +62,33 @@ async fn snapshot_app() {
         .unwrap();
     tracing_subscriber::fmt().with_env_filter(env_filter).init();
 
-    let mut app_controller = AppModel::builder().launch(GuiArgs::default()).detach();
-    app_controller.detach_runtime();
-    let widget = app_controller.widget();
-    app.add_window(widget);
-    widget.present();
+    for device in UI_SNAPSHOT_DEVICES {
+        let test_data_dir =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../tests/snapshots/{device}"));
 
-    let test_data_dir =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/snapshots/amd/rx6900xt");
+        unsafe {
+            std::env::set_var("_LACT_DRM_SYSFS_PATH", test_data_dir.to_str().unwrap());
+        }
 
-    unsafe {
-        std::env::set_var("_LACT_DRM_SYSFS_PATH", test_data_dir.to_str().unwrap());
-    }
+        let mut app_controller = AppModel::builder().launch(GuiArgs::default()).detach();
+        app_controller.detach_runtime();
+        let widget = app_controller.widget();
+        app.add_window(widget);
+        widget.present();
 
-    tokio::time::sleep(Duration::from_millis(500)).await;
+        let loading_widget = widget.content();
+        while widget.content() == loading_widget {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
 
-    for page_id in PageId::NAVIGATABLE {
-        app_controller.emit(AppMsg::SelectPage(*page_id));
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        insta::assert_binary_snapshot!(
-            &format!("screenshot-{}.png", page_id.as_str()),
-            widget_to_png(widget)
-        );
+        for page_id in PageId::NAVIGATABLE {
+            app_controller.emit(AppMsg::SelectPage(*page_id));
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            insta::assert_binary_snapshot!(
+                &format!("screenshot-{device}-{}.png", page_id.as_str()),
+                widget_to_png(widget)
+            );
+        }
     }
 }
 

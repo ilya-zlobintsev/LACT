@@ -56,6 +56,7 @@ run-ui-tests: export GDK_DEBUG := default-settings
 run-ui-tests: export GSETTINGS_BACKEND := memory
 run-ui-tests: export GDK_SCALE := 1
 run-ui-tests: export GDK_DPI_SCALE := 1
+#run-ui-tests: export GSK_RENDERER := cairo
 run-ui-tests:
 	@tmp=$$(mktemp -d); \
 	trap 'rm -rf "$$tmp"' EXIT; \

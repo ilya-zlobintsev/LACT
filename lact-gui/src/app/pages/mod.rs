@@ -21,7 +21,7 @@ pub enum PageId {
 }
 
 impl PageId {
-    #[cfg(feature = "gtk-tests")]
+    #[cfg(all(test, feature = "gtk-tests"))]
     pub const NAVIGATABLE: &[Self] = &[
         Self::Info,
         Self::Oc,
