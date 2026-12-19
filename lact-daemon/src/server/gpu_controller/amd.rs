@@ -1,16 +1,14 @@
-use super::{CommonControllerInfo, FanControlHandle, GpuController, VENDOR_AMD};
-use crate::server::{
-    gpu_controller::common::{
-        fan_control::FanCurveExt,
-        fdinfo::{self, DrmUtilMap},
-    },
-    opencl::get_opencl_info,
-    vulkan::get_vulkan_info,
+mod drm;
+
+use super::{CommonControllerInfo, FanControlHandle, GpuController};
+use crate::server::gpu_controller::common::{
+    fan_control::FanCurveExt,
+    fdinfo::{self, DrmUtilMap},
 };
 use amdgpu_sysfs::{
     error::Error,
     gpu_handle::{
-        CommitHandle, GpuHandle, PerformanceLevel, PowerLevelId, PowerLevelKind,
+        CommitHandle, GpuHandle, PerformanceLevel, PowerLevelId, PowerLevelKind, PowerLevels,
         fan_control::FanCurve as PmfwCurve,
         overdrive::{ClocksTable, ClocksTableGen},
         power_profile_mode::PowerProfileModesTable,
@@ -19,16 +17,23 @@ use amdgpu_sysfs::{
     sysfs::SysFS,
 };
 use anyhow::{Context, anyhow, bail};
-use futures::{FutureExt, future::LocalBoxFuture, join};
+#[cfg(feature = "mock")]
+use drm::mock::MockDrmProvider;
+use drm::{DrmProvider, amdgpu::AmdGpuDrmProvider};
+use futures::{FutureExt, future::LocalBoxFuture};
+use indexmap::IndexMap;
 use lact_schema::{
-    ActivePowerStates, AmdCacheInstance, AmdIpInfo, CacheInfo, CacheType, ClocksInfo,
-    ClockspeedStats, DeviceFlag, DeviceInfo, DeviceStats, DeviceType, DrmInfo, FanControlMode,
-    FanStats, IntelDrmInfo, LinkInfo, PmfwInfo, PowerState, PowerStates, PowerStats, ProcessList,
-    ProcessUtilizationType, RopInfo, TemperatureEntry, VoltageStats, VramStats,
+    ActivePowerStates, AmdCacheInstance, AmdUmaCarveout, CacheInfo, CacheType, ClocksInfo,
+    ClockspeedStats, DeviceApiInfo, DeviceFlag, DeviceInfo, DeviceStats, DeviceType, DrmInfo,
+    FanControlMode, FanStats, LinkInfo, NvidiaThermalInfo, PmfwInfo, PowerState, PowerStates,
+    PowerStats, ProcessList, ProcessUtilizationType, TemperatureEntry, TemperatureKey,
+    VoltageStats, VramStats,
     config::{ClocksConfiguration, FanControlSettings, FanCurve, GpuConfig},
 };
-use libdrm_amdgpu_sys::AMDGPU::{GpuMetrics, HW_IP::HW_IP_TYPE, ThrottlerBit, ThrottlerType};
-use libdrm_amdgpu_sys::{AMDGPU::SENSOR_INFO::SENSOR_TYPE, LibDrmAmdgpu, PCI};
+#[cfg(feature = "display-info")]
+use lact_schema::{DisplayConnector, DisplaysInfo};
+use libdrm_amdgpu_sys::AMDGPU::{GpuMetrics, MetricsInfo, ThrottlerBit, ThrottlerType};
+use libdrm_amdgpu_sys::{LibDrmAmdgpu, PCI};
 use std::{
     cell::RefCell,
     cmp,
@@ -41,18 +46,11 @@ use std::{collections::BTreeMap, fs, time::Instant};
 use tokio::{select, sync::Notify, time::sleep};
 use tracing::{debug, error, info, trace, warn};
 
-use {
-    lact_schema::DrmMemoryInfo,
-    libdrm_amdgpu_sys::AMDGPU::{DeviceHandle as DrmHandle, GPU_INFO, MetricsInfo},
-};
-
 /// RDNA3 - minimum family with PMFW
 const AMDGPU_FAMILY_GC_11_0_0: u32 = 145;
 
 const FAN_CONTROL_RETRIES: u32 = 10;
 const MAX_PSTATE_READ_ATTEMPTS: u32 = 5;
-const REQUIRE_MANUAL_DEVICE_IDS: [&str; 3] = ["163F", "1435", "15BF"];
-const AMDGPU_IDS_FLAGS_FUSION: u64 = 0x1;
 const HSA_CACHE_TYPE_DATA: u32 = 0x0000_0001;
 const HSA_CACHE_TYPE_INSTRUCTION: u32 = 0x0000_0002;
 const HSA_CACHE_TYPE_CPU: u32 = 0x0000_0004;
@@ -67,25 +65,13 @@ const DRM_ENGINES: &[(&str, ProcessUtilizationType)] = &[
     ("enc_1", ProcessUtilizationType::Encode),
 ];
 
-const ALL_HW_IP: &[HW_IP_TYPE] = &[
-    HW_IP_TYPE::GFX,
-    HW_IP_TYPE::COMPUTE,
-    HW_IP_TYPE::DMA,
-    HW_IP_TYPE::UVD,
-    HW_IP_TYPE::VCE,
-    HW_IP_TYPE::UVD_ENC,
-    HW_IP_TYPE::VCN_DEC,
-    HW_IP_TYPE::VCN_ENC,
-    HW_IP_TYPE::VCN_JPEG,
-    HW_IP_TYPE::VPE,
-];
-
 pub struct AmdGpuController {
     handle: GpuHandle,
-    drm_handle: Option<DrmHandle>,
+    drm_handle: Option<Box<dyn DrmProvider>>,
     common: CommonControllerInfo,
     fan_control_handle: RefCell<Option<FanControlHandle>>,
     last_drm_util: RefCell<Option<DrmUtilMap>>,
+    gpu_pcie_port_bus: Option<PCI::BUS_INFO>,
 }
 
 impl AmdGpuController {
@@ -97,16 +83,32 @@ impl AmdGpuController {
         let handle = GpuHandle::new_from_path(common.sysfs_path.clone())
             .map_err(|error| anyhow!("failed to initialize gpu handle: {error}"))?;
 
-        #[allow(unused_mut)]
-        let mut drm_handle = None;
+        #[allow(unused_labels)]
+        let drm_handle: Option<Box<dyn DrmProvider>> = 'drm: {
+            #[cfg(feature = "mock")]
+            if let Some(mock) = MockDrmProvider::new(&common.sysfs_path) {
+                break 'drm Some(Box::new(mock) as Box<dyn DrmProvider>);
+            }
+
+            if let Some(libdrm_amdgpu) = libdrm_amdgpu
+                && handle.get_driver() == "amdgpu"
+                && !cfg!(test)
+            {
+                let handle = AmdGpuDrmProvider::new(&common, libdrm_amdgpu)
+                    .context("Could not get AMD DRM handle")?;
+                Some(Box::new(handle))
+            } else {
+                None
+            }
+        };
+
         #[cfg(not(test))]
-        if let Some(libdrm_amdgpu) = libdrm_amdgpu
-            && handle.get_driver() == "amdgpu"
-        {
-            drm_handle = Some(
-                get_drm_handle(&common, libdrm_amdgpu).context("Could not get AMD DRM handle")?,
-            );
-        }
+        let gpu_pcie_port_bus = handle
+            .get_pci_slot_name()
+            .and_then(|name| name.parse::<PCI::BUS_INFO>().ok())
+            .map(|bus_info| bus_info.get_gpu_pcie_port_bus());
+        #[cfg(test)]
+        let gpu_pcie_port_bus: Option<PCI::BUS_INFO> = None;
 
         Ok(Self {
             handle,
@@ -114,6 +116,7 @@ impl AmdGpuController {
             common,
             fan_control_handle: RefCell::new(None),
             last_drm_util: RefCell::new(None),
+            gpu_pcie_port_bus,
         })
     }
 
@@ -235,6 +238,8 @@ impl AmdGpuController {
             .cloned()
             .context("This GPU has no monitor")?;
 
+        let temp_key = settings.temperature_key.unwrap_or_default().to_string();
+
         let temps = hw_mon.get_temps();
         match temps.len() {
             0 => return Err(anyhow!("GPU has no temperature reporting")),
@@ -244,14 +249,13 @@ impl AmdGpuController {
                 );
             }
             _ => {
-                if !temps.contains_key(&settings.temperature_key) {
+                if !temps.contains_key(&temp_key) {
                     return Err(anyhow!(
-                        "Sensor with name {} not found, available sensors: {}",
-                        settings.temperature_key,
+                        "Sensor with name {temp_key} not found, available sensors: {}",
                         temps
                             .keys()
-                            .map(String::as_str)
-                            .collect::<Vec<&str>>()
+                            .map(ToString::to_string)
+                            .collect::<Vec<String>>()
                             .join(",")
                     ));
                 }
@@ -278,7 +282,6 @@ impl AmdGpuController {
             // If the fan speed could was able to be set at least once
             let mut control_available = false;
 
-            let temp_key = settings.temperature_key.clone();
             let interval = Duration::from_millis(settings.interval_ms);
             let spindown_delay = Duration::from_millis(settings.spindown_delay_ms.unwrap_or(0));
             #[allow(clippy::cast_precision_loss)]
@@ -441,11 +444,12 @@ impl AmdGpuController {
             .get_clock_levels(kind)
             .inspect(|power_levels| trace!("{kind:?} power states: {power_levels:?}"))
             .inspect_err(|err| debug!("could not get {kind:?} power states: {err:#}"))
-            .map(|power_levels| power_levels.levels)
+            .map(Self::normalize_power_level_indexes)
             .unwrap_or_default();
 
         if attempt < MAX_PSTATE_READ_ATTEMPTS
             && levels
+                .levels
                 .iter()
                 .any(|level| level.value >= u64::from(u16::MAX))
         {
@@ -454,6 +458,7 @@ impl AmdGpuController {
         }
 
         levels
+            .levels
             .into_iter()
             .map(|level| {
                 let enabled = match level.id {
@@ -472,6 +477,33 @@ impl AmdGpuController {
             .collect()
     }
 
+    // workaround for https://gitlab.freedesktop.org/drm/amd/-/work_items/5295
+    fn normalize_power_level_indexes<T>(mut power_levels: PowerLevels<T>) -> PowerLevels<T> {
+        // first numeric is not 1
+        if !matches!(
+            power_levels.levels.iter().find_map(|level| match level.id {
+                PowerLevelId::Index(index) => Some(index),
+                PowerLevelId::Sleep => None,
+            }),
+            Some(1)
+        ) {
+            return power_levels;
+        }
+
+        for level in &mut power_levels.levels {
+            level.id = Self::shift_power_level_index(level.id);
+        }
+        power_levels.active = power_levels.active.map(Self::shift_power_level_index);
+        power_levels
+    }
+
+    fn shift_power_level_index(id: PowerLevelId) -> PowerLevelId {
+        match id {
+            PowerLevelId::Index(index) => PowerLevelId::Index(index.saturating_sub(1)),
+            PowerLevelId::Sleep => PowerLevelId::Sleep,
+        }
+    }
+
     fn first_hw_mon(&self) -> anyhow::Result<&HwMon> {
         self.handle
             .hw_monitors
@@ -483,11 +515,10 @@ impl AmdGpuController {
         let vram_clockspeed = self
             .drm_handle
             .as_ref()
-            .and_then(|handle| handle.sensor_info(SENSOR_TYPE::GFX_MCLK).ok())
-            .map(u64::from)
+            .and_then(|handle| handle.get_vram_clock().ok())
             .or_else(|| self.hw_mon_and_then(HwMon::get_vram_clockspeed));
 
-        let mut sensors = HashMap::new();
+        let mut sensors = IndexMap::new();
 
         let mut target_gpu_clockspeed = None;
 
@@ -534,100 +565,55 @@ impl AmdGpuController {
     }
 
     fn get_drm_info(&self) -> Option<DrmInfo> {
-        use libdrm_amdgpu_sys::AMDGPU::VRAM_TYPE;
-
         let cache_info = self
             .kfd_node_path()
             .inspect(|path| debug!("found KFD node path at '{}'", path.display()))
-            .and_then(|path| match read_cache_info_from_kfd(&path) {
-                Ok(info) => Some(info),
-                Err(err) => {
-                    warn!("could not read cache info from kfd sysfs: {err:#}");
-                    None
-                }
+            .and_then(|path| {
+                #[cfg_attr(test, allow(unused_variables))]
+                read_cache_info_from_kfd(&path)
+                    .inspect_err(|err| {
+                        #[cfg(not(test))]
+                        warn!("could not read cache info from kfd sysfs: {err:#}");
+                    })
+                    .ok()
             });
+
+        let uma_carveout = self
+            .handle
+            .get_uma_carveout_options()
+            .and_then(|options| {
+                let current = self.handle.get_current_uma_carveout()?;
+                Ok(AmdUmaCarveout {
+                    options: options.options,
+                    current,
+                })
+            })
+            .ok();
 
         trace!("Reading DRM info");
         let drm_handle = self.drm_handle.as_ref();
 
-        let drm_memory_info =
-            drm_handle
-                .and_then(|handle| handle.memory_info().ok())
-                .map(|memory_info| DrmMemoryInfo {
-                    resizeable_bar: Some(memory_info.check_resizable_bar()),
-                    cpu_accessible_used: memory_info.cpu_accessible_vram.heap_usage,
-                    cpu_accessible_total: memory_info.cpu_accessible_vram.total_heap_size,
-                });
-
         match drm_handle {
-            Some(handle) => handle.device_info().ok().map(|drm_info| DrmInfo {
-                device_name: drm_info.find_device_name(),
-                pci_revision_id: Some(drm_info.pci_rev_id()),
-                family_name: Some(drm_info.get_family_name().to_string()),
-                family_id: Some(drm_info.family_id()),
-                asic_name: Some(drm_info.get_asic_name().to_string()),
-                chip_class: Some(drm_info.get_chip_class().to_string()),
-                compute_units: Some(drm_info.cu_active_number),
-                isa: drm_info
-                    .get_gfx_target_version()
-                    .map(|version| version.to_string()),
-                streaming_multiprocessors: None,
-                cuda_cores: None,
-                vram_type: Some(drm_info.get_vram_type().to_string()),
-                vram_vendor: self.handle.get_vram_vendor().ok(),
-                vram_clock_ratio: match drm_info.get_vram_type() {
-                    VRAM_TYPE::GDDR6 => 2.0,
-                    _ => 1.0,
-                },
-                amd_ip_info: ALL_HW_IP
-                    .iter()
-                    .filter_map(|ip_type| {
-                        let ip_info = handle.get_hw_ip_info(*ip_type).ok()?;
-
-                        Some(AmdIpInfo {
-                            ip_type: ip_info.ip_type.to_string(),
-                            version_major: ip_info.info.hw_ip_version_major,
-                            version_minor: ip_info.info.hw_ip_version_minor,
-                            queues: ip_info.info.num_queues(),
-                            count: ip_info.count,
-                        })
-                    })
-                    .collect(),
-                vram_bit_width: Some(drm_info.vram_bit_width),
-                vram_max_bw: Some(drm_info.peak_memory_bw_gb().to_string()),
-                cache_info,
-                memory_info: drm_memory_info,
-                rop_info: Some(RopInfo {
-                    unit_count: drm_info.rb_pipes(),
-                    operations_factor: if drm_info.get_asic_name().rbplus_allowed() {
-                        8
-                    } else {
-                        4
-                    },
-                    operations_count: drm_info.calc_rop_count(),
-                }),
-                intel: IntelDrmInfo::default(),
-            }),
+            Some(drm_handle) => drm_handle.get_drm_info(&self.handle, cache_info, uma_carveout),
             None => Some(DrmInfo {
                 cache_info,
                 vram_clock_ratio: 1.0,
+                amd_uma_carveout: uma_carveout,
                 ..Default::default()
             }),
         }
     }
 
     fn get_link_info(&self) -> LinkInfo {
-        #[cfg(not(test))]
-        let gpu_pcie_port_bus = self
-            .handle
-            .get_pci_slot_name()
-            .and_then(|name| name.parse::<PCI::BUS_INFO>().ok())
-            .map(|bus_info| bus_info.get_gpu_pcie_port_bus());
-        #[cfg(test)]
-        let gpu_pcie_port_bus: Option<PCI::BUS_INFO> = None;
-        let current_link = gpu_pcie_port_bus.and_then(|bus| bus.get_current_link_info());
-        let max_pcie_link = gpu_pcie_port_bus.and_then(|bus| bus.get_max_link_info());
-        let max_system_link = gpu_pcie_port_bus.and_then(|bus| bus.get_max_system_link());
+        let current_link = self
+            .gpu_pcie_port_bus
+            .and_then(|bus| bus.get_current_link_info());
+        let max_pcie_link = self
+            .gpu_pcie_port_bus
+            .and_then(|bus| bus.get_max_link_info());
+        let max_system_link = self
+            .gpu_pcie_port_bus
+            .and_then(|bus| bus.get_max_system_link());
 
         let max_link = if let (Some(max_pcie_link), Some(max_system_link)) =
             (max_pcie_link, max_system_link)
@@ -656,6 +642,16 @@ impl AmdGpuController {
         }
     }
 
+    fn active_pcie_link_speed(&self) -> Option<String> {
+        let current_link = self
+            .gpu_pcie_port_bus
+            .and_then(|bus| bus.get_current_link_info());
+
+        current_link
+            .map(|link| format!("Gen {}", link.r#gen))
+            .or_else(|| self.handle.get_current_link_speed().ok())
+    }
+
     fn debugfs_path(&self) -> Option<PathBuf> {
         let slot_id = self.handle.get_pci_slot_name()?;
         let name_search_term = format!("dev={slot_id}");
@@ -675,18 +671,46 @@ impl AmdGpuController {
         None
     }
 
-    fn apply_clocks_config_require_manual_proformance_level(&self) -> bool {
-        self.common.pci_info.device_pci_info.vendor_id == VENDOR_AMD
-            && REQUIRE_MANUAL_DEVICE_IDS
-                .contains(&self.common.pci_info.device_pci_info.model_id.as_str())
+    fn prepare_clocks_table(&self) -> (Result<CommitHandle, Error>, bool) {
+        let performance_level_available = match self.handle.get_power_force_performance_level() {
+            Ok(_) => true,
+            Err(err) if err.is_not_found() => false,
+            Err(err) => return (Err(err), false),
+        };
+
+        let reset_handle = if performance_level_available {
+            self.handle
+                .set_power_force_performance_level(PerformanceLevel::Auto)
+                .and_then(|()| {
+                    self.handle
+                        .set_power_force_performance_level(PerformanceLevel::Manual)
+                })
+                .and_then(|()| self.handle.reset_clocks_table())
+        } else {
+            self.handle.reset_clocks_table()
+        };
+
+        (reset_handle, performance_level_available)
+    }
+
+    fn vbios_path(&self) -> anyhow::Result<PathBuf> {
+        let path = self
+            .debugfs_path()
+            .context("DebugFS not found")?
+            .join("amdgpu_vbios");
+
+        if path.exists() {
+            Ok(path)
+        } else {
+            Err(anyhow!("VBIOS file does not exist in DebugFS"))
+        }
     }
 
     #[cfg(not(test))]
     fn kfd_node_path(&self) -> Option<PathBuf> {
-        self.drm_handle
-            .as_ref()
-            .and_then(|handle| handle.get_pci_bus_info().ok())
-            .and_then(|bus_info| bus_info.get_drm_render_path().ok())
+        self.common
+            .get_drm_render()
+            .ok()
             .and_then(|path| {
                 path.file_name()
                     .and_then(|name| name.to_str())
@@ -722,6 +746,10 @@ impl AmdGpuController {
 }
 
 impl GpuController for AmdGpuController {
+    fn controller_type(&self) -> &'static str {
+        "amd"
+    }
+
     fn controller_info(&self) -> &CommonControllerInfo {
         &self.common
     }
@@ -729,26 +757,21 @@ impl GpuController for AmdGpuController {
     fn device_type(&self) -> DeviceType {
         self.drm_handle
             .as_ref()
-            .and_then(|drm| drm.device_info().ok())
-            .map_or(DeviceType::Dedicated, |info| {
-                if (info.ids_flags & AMDGPU_IDS_FLAGS_FUSION) > 0 {
-                    DeviceType::Integrated
-                } else {
-                    DeviceType::Dedicated
-                }
-            })
+            .and_then(|drm| drm.get_device_type())
+            .unwrap_or(DeviceType::Dedicated)
     }
 
-    fn get_info(&self, unique_vendor: bool) -> LocalBoxFuture<'_, DeviceInfo> {
+    fn get_info(
+        &self,
+        unique_vendor: bool,
+        include_api_info: bool,
+    ) -> LocalBoxFuture<'_, DeviceInfo> {
         Box::pin(async move {
-            let (vulkan_result, opencl_instances) = join!(
-                get_vulkan_info(&self.common),
-                get_opencl_info(&self.common, unique_vendor)
-            );
-            let vulkan_instances = vulkan_result.unwrap_or_else(|err| {
-                warn!("could not load vulkan info: {err:#}");
-                vec![]
-            });
+            let api_info = if include_api_info {
+                self.get_api_info(unique_vendor).await
+            } else {
+                DeviceApiInfo::default()
+            };
 
             let pci_info = Some(self.common.pci_info.clone());
             let driver = self.handle.get_driver().to_owned();
@@ -756,7 +779,11 @@ impl GpuController for AmdGpuController {
             let link_info = self.get_link_info();
             let drm_info = self.get_drm_info();
 
-            let mut flags = vec![DeviceFlag::DumpableVBios];
+            let mut flags = vec![];
+
+            if self.vbios_path().is_ok() {
+                flags.push(DeviceFlag::DumpableVBios);
+            }
 
             if drm_info
                 .as_ref()
@@ -787,12 +814,12 @@ impl GpuController for AmdGpuController {
 
             DeviceInfo {
                 pci_info,
-                vulkan_instances,
+                api_info,
                 driver,
                 vbios_version,
                 link_info,
-                opencl_instances,
                 drm_info,
+                vram_size: self.handle.get_total_vram().ok(),
                 flags,
             }
         })
@@ -801,8 +828,7 @@ impl GpuController for AmdGpuController {
     fn friendly_name(&self) -> Option<String> {
         self.drm_handle
             .as_ref()
-            .and_then(|handle| handle.device_info().ok())
-            .and_then(|info| info.find_device_name())
+            .and_then(|handle| handle.get_device_name())
             .or_else(|| self.common.pci_info.device_pci_info.model.clone())
     }
 
@@ -830,7 +856,7 @@ impl GpuController for AmdGpuController {
             .map(|percent| (f64::from(percent) * 2.55) as u32)
             .or_else(|| self.hw_mon_and_then(HwMon::get_fan_min_pwm).map(u32::from));
 
-        let mut temps: HashMap<String, TemperatureEntry> = HashMap::new();
+        let mut temps: IndexMap<TemperatureKey, TemperatureEntry> = IndexMap::new();
 
         if let Ok(hwmon) = self.first_hw_mon() {
             temps = hwmon
@@ -842,9 +868,11 @@ impl GpuController for AmdGpuController {
                         primary: true,
                         display_only: false,
                     };
-                    (name, entry)
+                    (TemperatureKey::from(name.as_str()), entry)
                 })
                 .collect();
+
+            temps.sort_by(|a, _, b, _| a.cmp(b));
         }
 
         let mut power_sensors = HashMap::new();
@@ -869,7 +897,7 @@ impl GpuController for AmdGpuController {
                     && value != u16::MAX
                 {
                     temps.insert(
-                        label.to_owned(),
+                        TemperatureKey::Other(label.to_owned()),
                         TemperatureEntry {
                             value: Temperature {
                                 current: Some(f32::from(value)),
@@ -965,7 +993,7 @@ impl GpuController for AmdGpuController {
                 curve: fan_settings.map(|settings| settings.curve.0.clone()),
                 spindown_delay_ms: fan_settings.and_then(|settings| settings.spindown_delay_ms),
                 change_threshold: fan_settings.and_then(|settings| settings.change_threshold),
-                temperature_key: fan_settings.map(|settings| settings.temperature_key.clone()),
+                temperature_key: fan_settings.and_then(|settings| settings.temperature_key.clone()),
                 auto_threshold: None,
                 speed_current: self.hw_mon_and_then(HwMon::get_fan_current).or_else(|| {
                     metrics
@@ -999,6 +1027,9 @@ impl GpuController for AmdGpuController {
                     zero_rpm_temperature: self.handle.get_fan_zero_rpm_stop_temperature().ok(),
                 },
             },
+            nvidia_thermal_info: NvidiaThermalInfo::default(),
+            active_power_mizer_mode: None,
+            supported_power_mizer_modes: None,
             clockspeed: self.get_clockspeed(metrics),
             voltage: VoltageStats {
                 gpu: self.hw_mon_and_then(HwMon::get_gpu_voltage),
@@ -1007,6 +1038,14 @@ impl GpuController for AmdGpuController {
             vram: VramStats {
                 total: self.handle.get_total_vram().ok(),
                 used: self.handle.get_used_vram().ok(),
+                gtt_total_usable: self
+                    .drm_handle
+                    .as_ref()
+                    .and_then(|handle| handle.get_gtt_size().ok()),
+                gtt_used: self
+                    .drm_handle
+                    .as_ref()
+                    .and_then(|handle| handle.get_gtt_used().ok()),
             },
             power: PowerStats {
                 average: self.hw_mon_and_then(HwMon::get_power_average),
@@ -1027,6 +1066,7 @@ impl GpuController for AmdGpuController {
                         .get_core_clock_levels()
                         .inspect_err(|err| debug!("could not get active core power state: {err:#}"))
                         .ok()
+                        .map(Self::normalize_power_level_indexes)
                         .and_then(|levels| levels.active),
                     memory: self
                         .handle
@@ -1035,12 +1075,14 @@ impl GpuController for AmdGpuController {
                             debug!("could not get active memory power state: {err:#}");
                         })
                         .ok()
+                        .map(Self::normalize_power_level_indexes)
                         .and_then(|levels| levels.active),
                     pcie: self
                         .handle
                         .get_pcie_clock_levels()
                         .inspect_err(|err| debug!("could not get active PCIe power state: {err:#}"))
                         .ok()
+                        .map(Self::normalize_power_level_indexes)
                         .and_then(|levels| levels.active),
                 };
                 (active_power_states.core.is_some()
@@ -1049,6 +1091,7 @@ impl GpuController for AmdGpuController {
                 .then_some(active_power_states)
             },
             throttle_info,
+            active_pcie_link_speed: self.active_pcie_link_speed(),
         }
     }
 
@@ -1099,17 +1142,23 @@ impl GpuController for AmdGpuController {
     }
 
     fn vbios_dump(&self) -> anyhow::Result<Vec<u8>> {
-        let debugfs = self.debugfs_path().context("DebugFS not found")?;
-        fs::read(debugfs.join("amdgpu_vbios")).context("Could not read VBIOS file")
+        let path = self.vbios_path()?;
+        fs::read(path).context("Could not read VBIOS file")
     }
 
     #[allow(clippy::too_many_lines)]
     fn apply_config<'a>(&'a self, config: &'a GpuConfig) -> LocalBoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async {
             let mut commit_handles = VecDeque::new();
+            let is_core_clocks_used = config.is_core_clocks_used();
+            let (reset_handle, performance_level_available) = self.prepare_clocks_table();
 
-            // Reset the clocks table in case the settings get reverted back to not having a clocks value configured
-            self.handle.reset_clocks_table().ok();
+            // Reset the clocks table, commit if no further changes are expected
+            if let Ok(commit_handle) = reset_handle
+                && !is_core_clocks_used
+            {
+                commit_handle.commit().ok();
+            }
 
             if !config.fan_control_enabled {
                 self.stop_fan_control(true)
@@ -1117,21 +1166,7 @@ impl GpuController for AmdGpuController {
                     .context("Failed to stop fan control")?;
             }
 
-            if let Some(PerformanceLevel::High | PerformanceLevel::Low) = config.performance_level {
-                // Reset to auto first
-                self.handle
-                    .set_power_force_performance_level(PerformanceLevel::Auto)
-                    .context("Failed to set power performance level")?;
-            }
-
-            if self.apply_clocks_config_require_manual_proformance_level() {
-                // Van Gogh/Sephiroth only allow clock settings to be used with manual performance mode
-                self.handle
-                    .set_power_force_performance_level(PerformanceLevel::Manual)
-                    .ok();
-            }
-
-            if config.is_core_clocks_used() {
+            if is_core_clocks_used {
                 match self.handle.get_clocks_table() {
                     Ok(original_table) => {
                         let mut table = original_table.clone();
@@ -1162,28 +1197,6 @@ impl GpuController for AmdGpuController {
                             "custom clock settings are present but will be ignored, could not get clocks table: {err}"
                         );
                     }
-                }
-            }
-
-            let mut deferred_performance_level = None;
-            match self.handle.get_power_force_performance_level() {
-                Ok(_) => {
-                    let performance_level =
-                        config.performance_level.unwrap_or(PerformanceLevel::Auto);
-
-                    match performance_level {
-                        PerformanceLevel::Auto | PerformanceLevel::Manual => {
-                            self.handle
-                                .set_power_force_performance_level(performance_level)
-                                .context("Failed to set power performance level")?;
-                        }
-                        _ => {
-                            deferred_performance_level = Some(performance_level);
-                        }
-                    }
-                }
-                Err(err) => {
-                    error!("could not get current performance level: {err}");
                 }
             }
 
@@ -1348,15 +1361,36 @@ impl GpuController for AmdGpuController {
                 }
             }
 
+            #[allow(clippy::float_cmp)]
             if let Some(configured_cap) = config.power_cap {
                 let hw_mon = self.first_hw_mon()?;
 
-                hw_mon
-                    .set_power_cap(configured_cap)
-                    .with_context(|| format!("Failed to set power cap: {configured_cap}"))?;
+                match (hw_mon.get_power_cap_min(), hw_mon.get_power_cap_max()) {
+                    (Ok(min), Ok(max)) => {
+                        let clamped_cap = configured_cap.clamp(min, max);
+
+                        #[expect(
+                            clippy::float_cmp,
+                            reason = "we care if the value was chagned at all"
+                        )]
+                        if clamped_cap != configured_cap {
+                            warn!(
+                                "Power cap {configured_cap}W was outside of the allowed range, clamped to {clamped_cap}W"
+                            );
+                        }
+
+                        hw_mon.set_power_cap(clamped_cap).with_context(|| {
+                            format!("Failed to set power cap: {configured_cap}")
+                        })?;
+                    }
+                    (Err(err), _) | (_, Err(err)) => {
+                        bail!("Could not read allowed power cap range: {err:#}");
+                    }
+                }
             } else if let Ok(hw_mon) = self.first_hw_mon()
                 && let Ok(default_cap) = hw_mon.get_power_cap_default()
-                && Ok(default_cap) != hw_mon.get_power_cap()
+                && let Ok(current_cap) = hw_mon.get_power_cap()
+                && current_cap != default_cap
             {
                 hw_mon.set_power_cap(default_cap).with_context(|| {
                     format!("Failed to set power cap to default cap: {default_cap}")
@@ -1367,9 +1401,11 @@ impl GpuController for AmdGpuController {
                 handle.commit()?;
             }
 
-            if let Some(performance_level) = deferred_performance_level {
+            if performance_level_available {
                 self.handle
-                    .set_power_force_performance_level(performance_level)
+                    .set_power_force_performance_level(
+                        config.performance_level.unwrap_or(PerformanceLevel::Auto),
+                    )
                     .context("Failed to set power performance level")?;
             }
 
@@ -1385,6 +1421,19 @@ impl GpuController for AmdGpuController {
                     .with_context(|| format!("Could not set {kind:?} power states"))?;
             }
 
+            if let Some(uma_carveout) = config.uma_carveout {
+                let current_carveout = self
+                    .handle
+                    .get_current_uma_carveout()
+                    .context("Could not get current UMA carveout")?;
+
+                if uma_carveout != current_carveout {
+                    self.handle
+                        .set_uma_carveout(uma_carveout)
+                        .context("Could not apply UMA carveout")?;
+                }
+            }
+
             Ok(())
         })
     }
@@ -1394,7 +1443,15 @@ impl GpuController for AmdGpuController {
             return Ok(());
         }
 
-        self.handle.reset_clocks_table()?;
+        let previous_performance_level = self.handle.get_power_force_performance_level().ok();
+        let (commit_handle, _) = self.prepare_clocks_table();
+        commit_handle?.commit()?;
+
+        if let Some(level) = previous_performance_level {
+            self.handle
+                .set_power_force_performance_level(level)
+                .context("Failed to restore power performance level")?;
+        }
 
         Ok(())
     }
@@ -1420,25 +1477,73 @@ impl GpuController for AmdGpuController {
             &mut last_total_time_map,
         )
     }
+
+    #[cfg(feature = "display-info")]
+    fn populate_displays_info(&self, info: &mut DisplaysInfo) -> anyhow::Result<()> {
+        let debugfs = self.debugfs_path().context("Could not get debugfs")?;
+
+        for (connector, info) in &mut info.displays {
+            if let DisplayConnector::DisplayPort {
+                lanes,
+                bandwidth,
+                embedded: _,
+            } = &mut info.connector_type
+            {
+                let link_settings_path = debugfs.join(connector).join("link_settings");
+
+                let link_settings = fs::read_to_string(&link_settings_path)
+                    .with_context(|| format!("Could not read {}", link_settings_path.display()));
+
+                match link_settings.and_then(|contents| parse_dp_link_settings(&contents)) {
+                    Ok(Some((lane_count, lane_bandwidth))) => {
+                        *lanes = Some(lane_count);
+                        *bandwidth = Some(lane_bandwidth);
+                    }
+                    Ok(None) => {
+                        debug!("display {connector} has no DisplayPort link settings");
+                    }
+                    Err(err) => {
+                        warn!("could not read link settings of {connector}: {err:#}");
+                    }
+                }
+            }
+        }
+
+        Ok(())
+    }
 }
 
-#[cfg(not(test))]
-fn get_drm_handle(
-    common: &CommonControllerInfo,
-    libdrm_amdgpu: &LibDrmAmdgpu,
-) -> anyhow::Result<DrmHandle> {
-    use std::os::unix::io::AsRawFd;
+#[cfg(feature = "display-info")]
+fn parse_dp_link_settings(contents: &str) -> anyhow::Result<Option<(u16, u32)>> {
+    const UHBR_RATE_THRESHOLD: u32 = 1000;
 
-    let path = common.get_drm_render()?;
-    let drm_file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(&path)
-        .with_context(|| format!("Could not open drm file at {}", path.display()))?;
-    let (handle, _, _) = libdrm_amdgpu
-        .init_device_handle(drm_file.as_raw_fd())
-        .map_err(|err| anyhow!("Could not open drm handle, error code {err}"))?;
-    Ok(handle)
+    let mut parts = contents.split_ascii_whitespace().skip(1);
+
+    let lanes = parts
+        .next()
+        .context("Missing lane count")?
+        .parse::<u16>()
+        .context("Invalid lane count")?;
+
+    let rate = parts
+        .next()
+        .context("Missing bandwidth")?
+        .strip_prefix("0x")
+        .and_then(|value| u32::from_str_radix(value, 16).ok())
+        .context("Invalid bandwidth value")?;
+
+    if lanes == 0 || rate == 0 {
+        return Ok(None);
+    }
+
+    // Ref: https://elixir.bootlin.com/linux/v7.0.10/source/drivers/gpu/drm/amd/display/dc/dc_dp_types.h#L41
+    let bandwidth = if rate < UHBR_RATE_THRESHOLD {
+        crate::server::display::dp1_rate_to_bandwidth(rate)
+    } else {
+        crate::server::display::dp2_rate_to_bandwidth(rate)
+    };
+
+    Ok(Some((lanes, bandwidth)))
 }
 
 fn apply_clocks_config_to_table(
@@ -1671,4 +1776,129 @@ fn read_cache_info_from_kfd(node_path: &Path) -> anyhow::Result<CacheInfo> {
     });
 
     Ok(CacheInfo::Amd(items))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use amdgpu_sysfs::gpu_handle::PowerLevel;
+
+    #[test]
+    fn normalize_power_level_indexes_keeps_zero_based_indexes_after_sleep_state() {
+        let levels = normalize_indexes(
+            vec![
+                PowerLevelId::Sleep,
+                PowerLevelId::Index(0),
+                PowerLevelId::Index(1),
+                PowerLevelId::Index(2),
+            ],
+            Some(PowerLevelId::Index(1)),
+        );
+
+        assert_eq!(
+            level_ids(&levels),
+            [
+                PowerLevelId::Sleep,
+                PowerLevelId::Index(0),
+                PowerLevelId::Index(1),
+                PowerLevelId::Index(2)
+            ]
+        );
+        assert_eq!(levels.active, Some(PowerLevelId::Index(1)));
+    }
+
+    #[test]
+    fn normalize_power_level_indexes_keeps_zero_based_indexes_without_sleep_state() {
+        let levels = normalize_indexes(
+            vec![
+                PowerLevelId::Index(0),
+                PowerLevelId::Index(1),
+                PowerLevelId::Index(2),
+            ],
+            Some(PowerLevelId::Index(2)),
+        );
+
+        assert_eq!(
+            level_ids(&levels),
+            [
+                PowerLevelId::Index(0),
+                PowerLevelId::Index(1),
+                PowerLevelId::Index(2)
+            ]
+        );
+        assert_eq!(levels.active, Some(PowerLevelId::Index(2)));
+    }
+
+    #[test]
+    fn normalize_power_level_indexes_shifts_one_based_indexes_after_sleep_state() {
+        let levels = normalize_indexes(
+            vec![
+                PowerLevelId::Sleep,
+                PowerLevelId::Index(1),
+                PowerLevelId::Index(2),
+                PowerLevelId::Index(3),
+            ],
+            Some(PowerLevelId::Index(2)),
+        );
+
+        assert_eq!(
+            level_ids(&levels),
+            [
+                PowerLevelId::Sleep,
+                PowerLevelId::Index(0),
+                PowerLevelId::Index(1),
+                PowerLevelId::Index(2)
+            ]
+        );
+        assert_eq!(levels.active, Some(PowerLevelId::Index(1)));
+    }
+
+    fn normalize_indexes(ids: Vec<PowerLevelId>, active: Option<PowerLevelId>) -> PowerLevels<u64> {
+        AmdGpuController::normalize_power_level_indexes(PowerLevels {
+            levels: ids
+                .into_iter()
+                .enumerate()
+                .map(|(value, id)| PowerLevel {
+                    id,
+                    value: value as u64,
+                })
+                .collect(),
+            active,
+        })
+    }
+
+    fn level_ids<T>(levels: &PowerLevels<T>) -> Vec<PowerLevelId> {
+        levels.levels.iter().map(|level| level.id).collect()
+    }
+
+    // Output of `cat /sys/kernel/debug/dri/<card>/DP-x/link_settings` on a
+    // trained HBR3 link.
+    const TRAINED_LINK: &str = "Current:  4  0x14  0  Verified:  4  0x14  16  Reported:  4  0x14  16  Preferred:  0  0x0  0\n";
+    // A DP++ (TMDS) connection, e.g. an HDMI monitor behind a passive adapter.
+    const UNTRAINED_LINK: &str =
+        "Current:  0  0x0  0  Verified:  0  0x0  0  Reported:  0  0x0  0  Preferred:  0  0x0  0\n";
+
+    #[test]
+    fn parses_current_link_settings() {
+        assert_eq!(
+            parse_dp_link_settings(TRAINED_LINK).unwrap(),
+            Some((4, 5400))
+        );
+    }
+
+    #[test]
+    fn parses_uhbr_link_settings() {
+        let contents = "Current:  4  0x7d0  0  Verified:  4  0x7d0  0  Reported:  4  0x7d0  0  Preferred:  0  0x0  0\n";
+        assert_eq!(parse_dp_link_settings(contents).unwrap(), Some((4, 20000)));
+    }
+
+    #[test]
+    fn zero_link_settings_are_reported_as_unknown() {
+        assert_eq!(parse_dp_link_settings(UNTRAINED_LINK).unwrap(), None);
+    }
+
+    #[test]
+    fn rejects_invalid_link_settings() {
+        assert!(parse_dp_link_settings("garbage").is_err());
+    }
 }

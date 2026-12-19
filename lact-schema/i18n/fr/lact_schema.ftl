@@ -16,7 +16,6 @@ l1-cache-per-cu = Cache L1 (par CU)
 l3-cache = Cache L3
 rebar = BAR redimensionnable
 cpu-vram = VRAM accessible par le CPU
-pcie-speed = Vitesse de liaison PCIe
 subdevice = Modèle de la carte
 gpu-model = Modèle de GPU
 enabled = Activé

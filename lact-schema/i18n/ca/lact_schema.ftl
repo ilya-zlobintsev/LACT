@@ -18,6 +18,5 @@ l2-cache = Memòria cau L2
 l3-cache = Memòria cau L3
 rebar = BAR redimensionable
 cpu-vram = VRAM accessible per la CPU
-pcie-speed = Velocitat de l'enllaç PCIe
 enabled = Habilitat
 disabled = Inhabilitat

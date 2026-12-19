@@ -1,5 +1,5 @@
-use super::msg::AppMsg;
 use crate::I18N;
+use crate::app::msg::AppMsg;
 use adw::prelude::*;
 use gtk::glib::clone;
 use i18n_embed_fl::fl;
@@ -16,9 +16,8 @@ pub enum InfoDialogId {
     #[default]
     Unknown,
     Error,
-    EmbeddedDaemonInfo,
     ResetConfigConfirmation,
-    VersionMismatch,
+    EnablePstateConfigConfirmation,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -27,7 +26,6 @@ pub struct InfoDialogData {
     pub heading: String,
     pub body: String,
     pub stacktrace: Option<String>,
-    pub selectable_text: Option<String>,
     pub confirmation: Option<InfoDialogConfirmation>,
 }
 
@@ -116,7 +114,7 @@ impl InfoDialog {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum InfoDialogEntryResponse {
+pub(crate) enum InfoDialogEntryResponse {
     Closed(InfoDialogId),
     Confirmed(InfoDialogId),
 }
@@ -159,12 +157,6 @@ impl relm4::Component for InfoDialogEntry {
                     set_label: &model.data.body,
                     set_wrap: true,
                     set_xalign: 0.0,
-                },
-
-                gtk::Entry {
-                    set_visible: model.data.selectable_text.is_some(),
-                    set_text: model.data.selectable_text.as_deref().unwrap_or_default(),
-                    set_editable: false,
                 },
 
                 gtk::ScrolledWindow {

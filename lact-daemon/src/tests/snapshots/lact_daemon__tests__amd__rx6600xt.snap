@@ -10,7 +10,6 @@ expression: device_info
       "vram_clock_ratio": 1.0
     },
     "flags": [
-      "DumpableVBios",
       "ConfigurableFanControl"
     ],
     "link_info": {
@@ -440,6 +439,7 @@ expression: device_info
     ]
   },
   "stats": {
+    "active_pcie_link_speed": "16.0 GT/s PCIe",
     "active_power_states": {
       "memory": {
         "Index": 0

@@ -20,4 +20,3 @@ l2-cache = Caché L2
 l3-cache = Caché L3
 rebar = BAR Redimensionable
 cpu-vram = VRAM Accesible de CPU
-pcie-speed = Veloc. Enlace PCIe

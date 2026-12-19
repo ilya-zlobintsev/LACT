@@ -2,12 +2,11 @@ pub mod plot;
 mod plot_component;
 pub mod stat;
 
-use super::{APP_BROKER, msg::AppMsg};
+use crate::app::{APP_BROKER, msg::AppMsg};
 use crate::{CONFIG, I18N};
 use anyhow::Context;
-use gtk::{glib, prelude::*};
+use gtk::prelude::*;
 use i18n_embed_fl::fl;
-use jiff::Zoned;
 use lact_schema::DeviceStats;
 use plot_component::{PlotComponent, PlotComponentConfig, PlotComponentMsg};
 use relm4::{
@@ -116,7 +115,7 @@ impl relm4::Component for GraphsWindow {
                         },
 
                         gtk::Button {
-                            set_label: &fl!(I18N, "reset-button"),
+                            set_label: &fl!(I18N, "default-button"),
                             set_tooltip: &fl!(I18N, "reset-all-graphs-tooltip"),
                             add_css_class: "destructive-action",
                             connect_clicked => GraphsWindowMsg::SetConfig(default_plots()),
@@ -141,6 +140,7 @@ impl relm4::Component for GraphsWindow {
                             set_margin_top: 7,
                             set_row_spacing: 10,
                             set_column_spacing: 10,
+                            set_column_homogeneous: true,
                         },
                     },
                 },
@@ -196,7 +196,7 @@ impl relm4::Component for GraphsWindow {
     ) {
         match msg {
             GraphsWindowMsg::Show => {
-                root.show();
+                root.set_visible(true);
                 self.update_plots_layout();
             }
             GraphsWindowMsg::VramClockRatio(ratio) => {
@@ -295,7 +295,7 @@ impl relm4::Component for GraphsWindow {
                 let save_dialog = SaveDialog::builder().launch(settings);
                 save_dialog.emit(SaveDialogMsg::SaveAs(format!(
                     "LACT-stats-{}.csv",
-                    Zoned::now().strftime("%Y%m%d-%H%M%S")
+                    jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S")
                 )));
                 let save_dialog_stream = save_dialog.into_stream();
 
@@ -339,10 +339,6 @@ impl GraphsWindow {
         self.plots.broadcast(PlotComponentMsg::Redraw);
     }
 }
-
-#[derive(Clone, glib::Boxed)]
-#[boxed_type(name = "DynamicIndexValue")]
-pub struct DynamicIndexValue(DynamicIndex);
 
 fn default_plots() -> Vec<Vec<StatType>> {
     vec![

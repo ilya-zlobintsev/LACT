@@ -5,8 +5,7 @@ use crate::{
     server::{handler::Handler, metrics::schema::NumberValue},
 };
 use indexmap::IndexMap;
-use jiff::Zoned;
-use lact_schema::DeviceStats;
+use lact_schema::{DeviceStats, clean_gpu_name};
 use schema::{
     Attribute, Gauge, GaugeDataPoint, Metric, MetricsPayload, Resource, ResourceMetric, Scope,
     ScopeMetric, Value,
@@ -36,7 +35,10 @@ pub fn setup(handler: Handler, config: config::Metrics) {
                 Ok(devices) => {
                     debug!("collecting metrics for {} devices", devices.len());
                     let mut metrics = Vec::with_capacity(10);
-                    let timestamp = Zoned::now().timestamp().as_nanosecond().to_string();
+                    let timestamp = jiff::ZonedDateTime::now()
+                        .timestamp()
+                        .as_nanosecond()
+                        .to_string();
 
                     for (gpu_id, (gpu_name, stats)) in &devices {
                         collect_metrics(gpu_id, gpu_name, stats, &mut metrics, &timestamp);
@@ -49,7 +51,7 @@ pub fn setup(handler: Handler, config: config::Metrics) {
                             resource: Resource {
                                 attributes: vec![Attribute {
                                     key: "service.name",
-                                    value: Value::String("LACT"),
+                                    value: Value::string("LACT"),
                                 }],
                             },
                             scope_metrics: vec![ScopeMetric {
@@ -114,11 +116,11 @@ fn collect_metrics<'a>(
     let base_attrs = vec![
         Attribute {
             key: "gpu_id",
-            value: Value::String(gpu_id),
+            value: Value::string(gpu_id),
         },
         Attribute {
             key: "gpu_name",
-            value: Value::String(gpu_name),
+            value: Value::string(gpu_name),
         },
     ];
 
@@ -159,7 +161,7 @@ fn collect_metrics<'a>(
         let mut temp_attrs = base_attrs.clone();
         temp_attrs.push(Attribute {
             key: "sensor",
-            value: Value::String(key),
+            value: Value::string(key.to_string()),
         });
 
         if let Some(current) = temp.value.current {
@@ -189,7 +191,7 @@ fn collect_metrics<'a>(
         let mut attrs = base_attrs.clone();
         attrs.push(Attribute {
             key: "clockspeed_type",
-            value: Value::String("gpu_current"),
+            value: Value::string("gpu_current"),
         });
 
         metrics.push(make_metric(
@@ -206,7 +208,7 @@ fn collect_metrics<'a>(
         let mut attrs = base_attrs.clone();
         attrs.push(Attribute {
             key: "clockspeed_type",
-            value: Value::String("gpu_target"),
+            value: Value::string("gpu_target"),
         });
 
         metrics.push(make_metric(
@@ -223,7 +225,7 @@ fn collect_metrics<'a>(
         let mut attrs = base_attrs.clone();
         attrs.push(Attribute {
             key: "clockspeed_type",
-            value: Value::String("memory"),
+            value: Value::string("memory"),
         });
 
         metrics.push(make_metric(
@@ -335,7 +337,15 @@ async fn get_stats(handler: &Handler) -> anyhow::Result<IndexMap<String, (String
     for device in device_list {
         let stats = handler.get_gpu_stats(&device.id).await?;
 
-        devices.insert(device.id, (device.name.unwrap_or_default(), stats));
+        devices.insert(
+            device.id,
+            (
+                device
+                    .name
+                    .map_or_else(String::new, |name| clean_gpu_name(&name).to_owned()),
+                stats,
+            ),
+        );
     }
 
     Ok(devices)

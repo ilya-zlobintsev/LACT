@@ -48,7 +48,6 @@ expression: device_info
       "vram_clock_ratio": 1.0
     },
     "flags": [
-      "DumpableVBios",
       "ConfigurableFanControl"
     ],
     "link_info": {
@@ -353,22 +352,20 @@ expression: device_info
     "core": [
       {
         "enabled": true,
-        "id": {
-          "Index": 0
-        },
+        "id": "Sleep",
         "value": 500
       },
       {
         "enabled": true,
         "id": {
-          "Index": 1
+          "Index": 0
         },
         "value": 789
       },
       {
         "enabled": true,
         "id": {
-          "Index": 2
+          "Index": 1
         },
         "value": 2070
       }
@@ -419,9 +416,10 @@ expression: device_info
     ]
   },
   "stats": {
+    "active_pcie_link_speed": "32.0 GT/s PCIe",
     "active_power_states": {
       "core": {
-        "Index": 1
+        "Index": 0
       },
       "memory": {
         "Index": 4
@@ -488,7 +486,7 @@ expression: device_info
         100
       ]
     },
-    "performance_level": "auto",
+    "performance_level": "manual",
     "power": {
       "average": 49.0,
       "cap_current": 200.0,

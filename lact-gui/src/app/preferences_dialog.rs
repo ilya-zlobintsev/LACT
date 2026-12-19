@@ -1,15 +1,23 @@
 use crate::{
-    CONFIG, I18N,
-    app::{APP_BROKER, msg::AppMsg, styles, styles::AppTheme},
+    CONFIG, I18N, Localizations,
+    app::{
+        APP_BROKER,
+        msg::AppMsg,
+        utils::{
+            color_scheme::AppColorScheme,
+            styles::{self, AppTheme},
+        },
+    },
     config::{MAX_STATS_POLL_INTERVAL_MS, MIN_STATS_POLL_INTERVAL_MS},
 };
 use adw::prelude::{
-    ActionRowExt, AdwDialogExt, PreferencesDialogExt, PreferencesGroupExt, PreferencesPageExt,
-    PreferencesRowExt,
+    ActionRowExt, AdwDialogExt, ComboRowExt, PreferencesDialogExt, PreferencesGroupExt,
+    PreferencesPageExt, PreferencesRowExt,
 };
 use gtk::prelude::{
     ButtonExt, EditableExt, ListBoxRowExt, OrientableExt, ToggleButtonExt, WidgetExt,
 };
+use i18n_embed::LanguageLoader;
 use i18n_embed_fl::fl;
 use lact_schema::SystemInfo;
 use relm4::{ComponentParts, ComponentSender};
@@ -17,12 +25,15 @@ use relm4::{ComponentParts, ComponentSender};
 pub struct PreferencesDialog {
     parent: adw::ApplicationWindow,
     system_info: SystemInfo,
+    languages: Vec<String>,
 }
 
 #[derive(Debug)]
 pub enum PreferencesDialogMsg {
     Show,
     ThemeSelected(AppTheme),
+    ColorSchemeSelected(AppColorScheme),
+    LanguageSelected(u32),
 }
 
 #[relm4::component(pub)]
@@ -39,6 +50,16 @@ impl relm4::Component for PreferencesDialog {
             add = &adw::PreferencesPage {
                 add = &adw::PreferencesGroup {
                     set_title: &fl!(I18N, "ui"),
+
+                    adw::ComboRow {
+                        set_title: &fl!(I18N, "language"),
+                        set_subtitle: &fl!(I18N, "language-restart-notice"),
+                        set_model: Some(&language_names),
+                        set_selected: selected_language,
+                        connect_selected_notify[sender] => move |row| {
+                            sender.input(PreferencesDialogMsg::LanguageSelected(row.selected()));
+                        },
+                    },
 
                     adw::ActionRow {
                         set_title: &fl!(I18N, "theme"),
@@ -87,6 +108,52 @@ impl relm4::Component for PreferencesDialog {
                     },
 
                     adw::ActionRow {
+                        set_title: &fl!(I18N, "color-scheme"),
+
+                        add_suffix = &gtk::Box {
+                            set_orientation: gtk::Orientation::Horizontal,
+                            add_css_class: "linked",
+                            set_valign: gtk::Align::Center,
+
+                            #[name = "color_scheme_auto_btn"]
+                            gtk::ToggleButton {
+                                set_label: &fl!(I18N, "color-scheme-auto"),
+                                #[watch]
+                                set_active: CONFIG.read().color_scheme == AppColorScheme::Auto,
+                                connect_toggled[sender] => move |btn| {
+                                    if btn.is_active() {
+                                        sender.input(PreferencesDialogMsg::ColorSchemeSelected(AppColorScheme::Auto));
+                                    }
+                                },
+                            },
+
+                            gtk::ToggleButton {
+                                set_label: &fl!(I18N, "color-scheme-light"),
+                                set_group: Some(&color_scheme_auto_btn),
+                                #[watch]
+                                set_active: CONFIG.read().color_scheme == AppColorScheme::Light,
+                                connect_toggled[sender] => move |btn| {
+                                    if btn.is_active() {
+                                        sender.input(PreferencesDialogMsg::ColorSchemeSelected(AppColorScheme::Light));
+                                    }
+                                },
+                            },
+
+                            gtk::ToggleButton {
+                                set_label: &fl!(I18N, "color-scheme-dark"),
+                                set_group: Some(&color_scheme_auto_btn),
+                                #[watch]
+                                set_active: CONFIG.read().color_scheme == AppColorScheme::Dark,
+                                connect_toggled[sender] => move |btn| {
+                                    if btn.is_active() {
+                                        sender.input(PreferencesDialogMsg::ColorSchemeSelected(AppColorScheme::Dark));
+                                    }
+                                },
+                            },
+                        },
+                    },
+
+                    adw::ActionRow {
                         set_title: &fl!(I18N, "stats-update-interval"),
 
                         add_suffix = &gtk::SpinButton {
@@ -101,6 +168,22 @@ impl relm4::Component for PreferencesDialog {
                                     config.stats_poll_interval_ms = btn.value() as i64;
                                 })
                             },
+                        },
+                    },
+                },
+
+                add = &adw::PreferencesGroup {
+                    set_title: &fl!(I18N, "experimental-features"),
+
+                    adw::SwitchRow {
+                        set_title: &fl!(I18N, "nvidia-pstate-offsets"),
+                        set_subtitle: &fl!(I18N, "nvidia-pstate-offsets-description"),
+                        set_active: CONFIG.read().experimental_nvidia_pstate_offsets,
+                        connect_active_notify => move |row| {
+                            CONFIG.write().edit(|config| {
+                                config.experimental_nvidia_pstate_offsets = row.is_active();
+                            });
+                            APP_BROKER.send(AppMsg::ExperimentalFeaturesChanged);
                         },
                     },
                 },
@@ -144,9 +227,11 @@ impl relm4::Component for PreferencesDialog {
         root: Self::Root,
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
+        let (languages, language_names, selected_language) = build_language_list();
         let model = PreferencesDialog {
             parent,
             system_info,
+            languages,
         };
         let widgets = view_output!();
         ComponentParts { model, widgets }
@@ -160,6 +245,16 @@ impl relm4::Component for PreferencesDialog {
         root: &Self::Root,
     ) {
         match msg {
+            PreferencesDialogMsg::LanguageSelected(index) => {
+                let language = if index == 0 {
+                    None
+                } else if let Some(language) = self.languages.get(index as usize - 1) {
+                    Some(language.clone())
+                } else {
+                    return;
+                };
+                CONFIG.write().edit(|config| config.language = language);
+            }
             PreferencesDialogMsg::Show => {
                 root.present(Some(&self.parent));
             }
@@ -170,7 +265,70 @@ impl relm4::Component for PreferencesDialog {
                     config.theme = theme;
                 });
             }
+            PreferencesDialogMsg::ColorSchemeSelected(scheme) => {
+                scheme.apply();
+                CONFIG.write().edit(|config| {
+                    config.color_scheme = scheme;
+                });
+
+                styles::apply_theme(CONFIG.read().theme).expect("Could not apply theme");
+            }
         }
         self.update_view(widgets, sender);
+    }
+}
+
+fn build_language_list() -> (Vec<String>, gtk::StringList, u32) {
+    let languages: Vec<String> = I18N
+        .available_languages(&Localizations)
+        .expect("Could not list GUI languages")
+        .into_iter()
+        .map(|language| language.to_string())
+        .collect();
+
+    let selected_language = CONFIG
+        .read()
+        .language
+        .as_ref()
+        .and_then(|language| languages.iter().position(|id| id == language))
+        .map_or(0, |index| index as u32 + 1);
+    let language_names = gtk::StringList::new(&[&fl!(I18N, "language-system-default")]);
+    for language in &languages {
+        language_names.append(language_name(language));
+    }
+
+    (languages, language_names, selected_language)
+}
+
+// have to be manually updated if new languages are added
+fn language_name(id: &str) -> &str {
+    match id {
+        "ar" => "العربية",
+        "ca" => "Català",
+        "cs" => "Čeština",
+        "de" => "Deutsch",
+        "en" => "English",
+        "es" => "Español",
+        "fi" => "Suomi",
+        "fr" => "Français",
+        "fur" => "Furlan",
+        "he" => "עברית",
+        "hu" => "Magyar",
+        "id" => "Bahasa Indonesia",
+        "it" => "Italiano",
+        "ka" => "ქართული",
+        "kab" => "Taqbaylit",
+        "ko" => "한국어",
+        "lo" => "ລາວ",
+        "pl" => "Polski",
+        "pt-BR" => "Português (Brasil)",
+        "ru" => "Русский",
+        "sr" => "Српски",
+        "th" => "ไทย",
+        "tr" => "Türkçe",
+        "uk" => "Українська",
+        "zh-Hans" => "简体中文",
+        "zh-Hant" => "繁體中文",
+        _ => id,
     }
 }

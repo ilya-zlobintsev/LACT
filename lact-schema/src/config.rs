@@ -1,10 +1,12 @@
 use amdgpu_sysfs::gpu_handle::{PerformanceLevel, PowerLevelKind};
 use indexmap::IndexMap;
+use nvml_wrapper::enums::device::PowerMizerMode;
 use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
 
 use crate::{
-    FanControlMode, FanCurveMap, PmfwOptions, ProfileRule, default_fan_curve,
+    FanControlMode, FanCurveMap, NvidiaThermalOptions, PmfwOptions, ProfileRule, TemperatureKey,
+    default_fan_curve,
     request::{ClockspeedType, SetClocksCommand},
 };
 
@@ -39,6 +41,9 @@ pub struct GpuConfig {
     pub fan_control_settings: Option<FanControlSettings>,
     #[serde(default, skip_serializing_if = "PmfwOptions::is_empty")]
     pub pmfw_options: PmfwOptions,
+    #[serde(default, skip_serializing_if = "NvidiaThermalOptions::is_empty")]
+    pub nvidia_thermal_options: NvidiaThermalOptions,
+    pub power_mizer_mode: Option<PowerMizerMode>,
     pub power_cap: Option<f64>,
     pub performance_level: Option<PerformanceLevel>,
     #[serde(default, flatten)]
@@ -49,6 +54,7 @@ pub struct GpuConfig {
     pub custom_power_profile_mode_hueristics: Vec<Vec<Option<i32>>>,
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub power_states: IndexMap<PowerLevelKind, Vec<u8>>,
+    pub uma_carveout: Option<usize>,
 }
 
 #[skip_serializing_none]
@@ -84,7 +90,14 @@ pub struct ClocksConfiguration {
         deserialize_with = "int_map::deserialize"
     )]
     pub mem_vf_curve: IndexMap<u8, CurvePoint>,
+    #[serde(
+        default,
+        skip_serializing_if = "IndexMap::is_empty",
+        deserialize_with = "int_map::deserialize"
+    )]
+    pub nvidia_gpu_vf_curve: IndexMap<u8, NvidiaCurvePoint>,
     pub voltage_offset: Option<i32>,
+    pub voltage_boost: Option<i32>,
 }
 
 impl ClocksConfiguration {
@@ -98,6 +111,7 @@ impl ClocksConfiguration {
             ClockspeedType::MinMemoryClock => self.min_memory_clock = value,
             ClockspeedType::MinVoltage => self.min_voltage = value,
             ClockspeedType::VoltageOffset => self.voltage_offset = value,
+            ClockspeedType::VoltageBoost => self.voltage_boost = value,
             ClockspeedType::GpuClockOffset(pstate) => match value {
                 Some(value) => {
                     self.gpu_clock_offsets.insert(pstate, value);
@@ -138,6 +152,13 @@ impl ClocksConfiguration {
 pub struct CurvePoint {
     pub voltage: Option<i32>,
     pub clockspeed: Option<i32>,
+}
+
+#[skip_serializing_none]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct NvidiaCurvePoint {
+    pub clockspeed_offset: i32,
+    pub voltage: Option<u32>,
 }
 
 mod int_map {
@@ -193,7 +214,7 @@ pub struct FanControlSettings {
     pub mode: FanControlMode,
     #[serde(default = "default_fan_static_speed")]
     pub static_speed: f32,
-    pub temperature_key: String,
+    pub temperature_key: Option<TemperatureKey>,
     pub interval_ms: u64,
     pub curve: FanCurve,
     pub spindown_delay_ms: Option<u64>,
@@ -206,7 +227,7 @@ impl Default for FanControlSettings {
         Self {
             mode: FanControlMode::default(),
             static_speed: default_fan_static_speed(),
-            temperature_key: "edge".to_owned(),
+            temperature_key: None,
             interval_ms: 500,
             curve: FanCurve(default_fan_curve()),
             spindown_delay_ms: None,

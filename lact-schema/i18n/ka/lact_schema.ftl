@@ -20,4 +20,3 @@ disabled = გამორთულია
 hardware-count = { $name }-ის რაოდენობა
 l1-cache-per-cu = L1 კეში (თითოეული CU-სთვის)
 cpu-vram = CPU-სთვის წვდომადი VRAM
-pcie-speed = PCIe კავშირის სიჩქარე

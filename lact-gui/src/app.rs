@@ -1,61 +1,62 @@
 mod about_dialog;
-mod ext;
-pub(crate) mod formatting;
+pub(crate) mod components;
+mod detachable_page;
 mod gpu_selector;
 pub mod graphs_window;
 mod info_dialog;
-mod info_row;
-mod info_row_level;
-mod loader;
 pub(crate) mod msg;
 mod overdrive_dialog;
-mod page_section;
-mod page_section_expander;
+mod page_navigation;
 pub(crate) mod pages;
 mod preferences_dialog;
-mod process_monitor;
 mod profiles;
-pub(crate) mod styles;
 #[cfg(all(test, feature = "gtk-tests"))]
 mod tests;
+pub(crate) mod utils;
 
 use crate::{
-    APP_ID, CONFIG, GUI_VERSION, I18N,
+    APP_ID, CONFIG, I18N,
     app::{
         about_dialog::{AboutDialog, AboutDialogMsg},
+        components::loader,
         gpu_selector::GpuSelector,
         info_dialog::{
             InfoDialog, InfoDialogConfirmation, InfoDialogData, InfoDialogId, InfoDialogMsg,
         },
         overdrive_dialog::{OverdriveDialog, OverdriveDialogMsg},
+        pages::{
+            displays_page::DisplaysPage,
+            process_monitor_page::{ProcessMonitorPage, ProcessMonitorPageMsg},
+        },
         preferences_dialog::{PreferencesDialog, PreferencesDialogMsg},
-        process_monitor::{ProcessMonitorWindow, ProcessMonitorWindowMsg},
         profiles::{
             ProfileSelector, ProfileSelectorMsg,
             profile_rule_window::{ProfileRuleWindowMsg, profile_rule_row::ProfileRuleRowMsg},
         },
+        utils::ext::RelmLaunchable as _,
     },
     config::WindowSize,
+    service_setup::{
+        ServiceSetupDialog, ServiceSetupDialogParams,
+        systemd::{self, connect_unit_proxy},
+    },
 };
 use adw::prelude::*;
 use anyhow::{Context, anyhow};
-use ext::RelmDefaultLauchable;
 use graphs_window::{GraphsWindow, GraphsWindowMsg};
-use gtk::{
-    FileChooserAction, FileChooserDialog, ResponseType, STYLE_PROVIDER_PRIORITY_APPLICATION,
-    glib::{self, ControlFlow, clone},
-};
+use gtk::glib::{self, ControlFlow, clone};
 use i18n_embed_fl::fl;
 use lact_client::{ConnectionStatusMsg, DaemonClient};
 use lact_schema::{
-    DeviceFlag, DeviceListEntry, DeviceStats, DeviceType, GIT_COMMIT, SystemInfo,
+    DeviceApiInfo, DeviceFlag, DeviceListEntry, DeviceStats, DeviceType, SystemInfo,
     args::GuiArgs,
     config::{GpuConfig, Profile},
     request::{ConfirmCommand, ProfileBase, SetClocksCommand},
 };
 use msg::AppMsg;
+use page_navigation::{PageNavigation, PageNavigationInit, PageNavigationMsg};
 use pages::{
-    PageUpdate,
+    PageId, PageUpdate,
     crash_page::CrashPage,
     info_page::InformationPage,
     oc_page::{OcPage, OcPageMsg},
@@ -66,7 +67,8 @@ use relm4::{
     AsyncComponentSender, Component, ComponentController, MessageBroker, RelmObjectExt,
     RelmWidgetExt,
     actions::{AccelsPlus, ActionGroupName, RelmAction, RelmActionGroup},
-    binding::BoolBinding,
+    binding::{Binding as _, BoolBinding},
+    component::AsyncController,
     css,
     loading_widgets::LoadingWidgets,
     new_action_group, new_stateless_action,
@@ -82,12 +84,13 @@ use std::{
     cell::Cell, fs, os::unix::net::UnixStream, path::PathBuf, rc::Rc, sync::Arc, time::Duration,
 };
 use tracing::{debug, error, info, trace, warn};
+use utils::ext::RelmDefaultLauchable;
+use utils::styles;
 
 pub(crate) static APP_BROKER: MessageBroker<AppMsg> = MessageBroker::new();
 
 const PROCESS_POLL_INTERVAL_MS: u64 = 1500;
 const NVIDIA_RECOMMENDED_MIN_VERSION: u32 = 560;
-const CONTENT_MAXIMUM_WIDTH: i32 = 1200;
 const DEFAULT_WINDOW_WIDTH: i32 = 1100;
 const DEFAULT_WINDOW_HEIGHT: i32 = 750;
 const CONFIRM_RESPONSE_APPLY: &str = "confirm";
@@ -104,19 +107,23 @@ macro_rules! setup_actions {
 pub struct AppModel {
     daemon_client: DaemonClient,
     graphs_window: relm4::Controller<GraphsWindow>,
-    process_monitor_window: relm4::Controller<ProcessMonitorWindow>,
     overdrive_dialog: relm4::Controller<OverdriveDialog>,
     preferences_dialog: relm4::Controller<PreferencesDialog>,
     about_dialog: relm4::Controller<AboutDialog>,
     info_dialog: relm4::Controller<InfoDialog>,
 
     ui_sensitive: BoolBinding,
+    is_reconnecting: BoolBinding,
 
     info_page: relm4::Controller<InformationPage>,
     oc_page: relm4::Controller<OcPage>,
     thermals_page: relm4::Controller<ThermalsPage>,
     software_page: relm4::Controller<SoftwarePage>,
+    displays_page: relm4::Controller<DisplaysPage>,
+    process_monitor_page: relm4::Controller<ProcessMonitorPage>,
     crash_page: relm4::Controller<CrashPage>,
+    page_navigation: relm4::Controller<PageNavigation>,
+    service_setup_dialog: Option<AsyncController<ServiceSetupDialog>>,
 
     gpu_selector: relm4::Controller<GpuSelector>,
     profile_selector: relm4::Controller<ProfileSelector>,
@@ -150,13 +157,11 @@ impl AsyncComponent for AppModel {
     menu! {
         app_menu: {
             section! {
-                &fl!(I18N, "show-process-monitor") => ProcessMonitorAction,
-            },
-            section! {
                 &fl!(I18N, "generate-debug-snapshot") => GenerateDebugSnapshotAction,
                 &fl!(I18N, "dump-vbios") => DumpVBiosAction,
             },
             section! {
+                "Service Setup" => ServiceSetupAction,
                 &fl!(I18N, "preferences") => PreferencesAction,
                 &fl!(I18N, "about") => AboutAction,
             },
@@ -181,6 +186,7 @@ impl AsyncComponent for AppModel {
                     #[name = "navbar"]
                     adw::NavigationSplitView {
                         set_expand: true,
+                        set_min_sidebar_width: 230.0,
                         set_max_sidebar_width: 230.0,
 
                         #[wrap(Some)]
@@ -199,6 +205,7 @@ impl AsyncComponent for AppModel {
                                     set_orientation: gtk::Orientation::Vertical,
                                     set_vexpand: true,
                                     add_css_class: "main-sidebar-container",
+                                    add_binding: (&model.ui_sensitive, "sensitive"),
 
                                     model.gpu_selector.widget().clone() {},
 
@@ -206,11 +213,7 @@ impl AsyncComponent for AppModel {
 
                                     gtk::Separator {},
 
-                                    gtk::StackSidebar {
-                                        set_margin_vertical: 1,
-                                        set_stack: &root_stack,
-                                        set_vexpand: true,
-                                    },
+                                    model.page_navigation.widget(),
 
                                     gtk::Separator {},
 
@@ -248,16 +251,17 @@ impl AsyncComponent for AppModel {
                             set_child = &adw::ToolbarView {
                                 #[name = "content_header"]
                                 add_top_bar = &adw::HeaderBar {
-
                                     pack_end = &gtk::MenuButton {
                                         set_icon_name: "open-menu-symbolic",
                                         set_tooltip_text: Some(&fl!(I18N, "menu")),
                                         set_menu_model: Some(&app_menu),
+                                        add_binding: (&model.ui_sensitive, "sensitive"),
                                     },
 
                                     pack_end = &gtk::Button {
                                         set_label: &fl!(I18N, "show-historical-charts"),
                                         connect_clicked => move |_| APP_BROKER.send(AppMsg::ShowGraphsWindow),
+                                        add_binding: (&model.ui_sensitive, "sensitive"),
                                     },
                                 },
 
@@ -271,43 +275,32 @@ impl AsyncComponent for AppModel {
                                     connect_button_clicked => AppMsg::ShowOverdriveDialog,
                                 },
 
+                                add_top_bar = &adw::Banner {
+                                    set_title: &fl!(I18N, "reconnecting-to-daemon"),
+                                    add_binding: (&model.is_reconnecting, "revealed"),
+                                },
+
                                 #[wrap(Some)]
-                                set_content = &gtk::ScrolledWindow {
-                                    set_hscrollbar_policy: gtk::PolicyType::Never,
+                                #[name = "root_stack"]
+                                set_content = &model.page_navigation.widgets().stack.clone() -> gtk::Stack {
+                                    add_binding: (&model.ui_sensitive, "sensitive"),
 
-                                    adw::Clamp {
-                                        set_maximum_size: CONTENT_MAXIMUM_WIDTH,
-                                        set_tightening_threshold: CONTENT_MAXIMUM_WIDTH,
+                                    add_named[Some(PageId::Crash.as_str())] = model.crash_page.widget(),
 
-                                        #[name = "root_stack"]
-                                        gtk::Stack {
-                                            set_vexpand: false,
-                                            set_vhomogeneous: false,
+                                    set_visible_child_name: &CONFIG.read().selected_tab,
+                                    connect_visible_child_name_notify[content_page] => move |stack| {
+                                        if let Some(child) = stack.visible_child() {
+                                            let page = stack.page(&child);
+                                            content_page.set_title(&page.title().unwrap_or_default());
 
-                                            add_binding: (&model.ui_sensitive, "sensitive"),
-
-                                            add_titled[Some("info_page"), &fl!(I18N, "info-page")] = model.info_page.widget(),
-                                            add_titled[Some("oc_page"), &fl!(I18N, "oc-page")] = model.oc_page.widget(),
-                                            add_titled[Some("thermals_page"), &fl!(I18N, "thermals-page")] = model.thermals_page.widget(),
-                                            add_titled[Some("software_page"), &fl!(I18N, "software-page")] = model.software_page.widget(),
-                                            add_named[Some("crash_page")] = model.crash_page.widget(),
-
-                                            set_visible_child_name: &CONFIG.read().selected_tab,
-                                            connect_visible_child_name_notify[content_page] => move |stack| {
-                                                if let Some(child) = stack.visible_child() {
-                                                    let page = stack.page(&child);
-                                                    content_page.set_title(&page.title().unwrap_or_default());
-
-                                                    let name = stack.visible_child_name().unwrap().to_string();
-                                                    if name != "crash_page" {
-                                                        CONFIG.write().edit(|config| {
-                                                            config.selected_tab = name;
-                                                        });
-                                                    }
-                                                }
-                                            },
+                                            let name = stack.visible_child_name().unwrap().to_string();
+                                            if name != PageId::Crash.as_str() {
+                                                CONFIG.write().edit(|config| {
+                                                    config.selected_tab = name;
+                                                });
+                                            }
                                         }
-                                    }
+                                    },
                                 },
                             }
                         }
@@ -315,20 +308,6 @@ impl AsyncComponent for AppModel {
                 }
                 }
             },
-
-        #[name = "reconnecting_dialog"]
-        adw::Dialog {
-            set_title: &fl!(I18N, "daemon-connection-lost"),
-            set_content_width: 300,
-            set_content_height: 80,
-            set_can_close: false,
-
-            #[wrap(Some)]
-            set_child = &gtk::Label {
-                set_margin_all: 10,
-                set_label: &fl!(I18N, "reconnecting-to-daemon"),
-            }
-        },
     }
 
     fn init_loading_widgets(root: Self::Root) -> Option<LoadingWidgets> {
@@ -365,32 +344,32 @@ impl AsyncComponent for AppModel {
         // 5. build child components,
         // 6. load profiles and initial GPU data.
 
-        relm4::set_global_css_with_priority(
-            styles::COMBINED_CSS,
-            STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
+        let application = root
+            .application()
+            .expect("Failed to get application from root window");
+
+        relm4::set_global_css_with_priority(styles::COMBINED_CSS, styles::APPLICATION_CSS_PRIORITY);
+        root.settings().set_gtk_icon_theme_name(Some("Adwaita"));
 
         if let Err(err) = styles::apply_theme(CONFIG.read().theme) {
             error!("could not apply theme: {err:#}");
         }
+        CONFIG.read().color_scheme.apply();
 
-        let (daemon_client, conn_err) = match args.tcp_address {
+        let (daemon_client, daemon_config_shown) = match args.tcp_address {
             Some(remote_addr) => {
                 info!("establishing connection to {remote_addr}");
                 match DaemonClient::connect_tcp(&remote_addr).await {
-                    Ok(conn) => (conn, None),
+                    Ok(conn) => (conn, true),
                     Err(err) => {
-                        error!("TCP connection error: {err:#}");
-                        let (conn, _) = create_connection()
-                            .await
-                            .expect("Could not create fallback connection");
-                        (conn, Some(err))
+                        sender.input(AppMsg::Error(
+                            anyhow!("TCP connection failed, falling back to local: {err:#}").into(),
+                        ));
+                        create_connection(&root, &sender).await
                     }
                 }
             }
-            None => create_connection()
-                .await
-                .expect("Could not establish any daemon connection"),
+            None => create_connection(&root, &sender).await,
         };
 
         let mut conn_status_rx = daemon_client.status_receiver();
@@ -419,72 +398,87 @@ impl AsyncComponent for AppModel {
             .expect("Could not list devices");
         let initial_gpu_id = AppModel::init_gpu_selection(&devices);
 
-        let version_mismatch_info = (system_info.version != GUI_VERSION
-            || system_info.commit.as_deref() != Some(GIT_COMMIT))
-        .then(|| InfoDialogData {
-            id: InfoDialogId::VersionMismatch,
-            heading: fl!(I18N, "version-mismatch"),
-            body: fl!(
-                I18N,
-                "version-mismatch-description",
-                gui_version = GUI_VERSION,
-                gui_commit = GIT_COMMIT,
-                daemon_version = system_info.version.as_str(),
-                daemon_commit = system_info.commit.as_deref().unwrap_or_default()
-            ),
-            selectable_text: Some("sudo systemctl restart lactd".to_string()),
-            ..Default::default()
-        });
+        if !system_info.version.is_current() && !daemon_config_shown {
+            sender.input(AppMsg::ShowServiceSetupDialog);
+        }
 
         let info_page = InformationPage::detach_default();
+        let thermals_page = ThermalsPage::detach_default();
+        let displays_page = DisplaysPage::detach_default();
+        let process_monitor_page = ProcessMonitorPage::detach_default();
 
-        let oc_page = OcPage::builder()
-            .launch(settings_changed.clone())
-            .forward(sender.input_sender(), |msg| msg);
-        let thermals_page = ThermalsPage::builder().launch(()).detach();
+        let oc_page =
+            OcPage::launch(settings_changed.clone()).forward(sender.input_sender(), |msg| msg);
 
-        let software_page = SoftwarePage::builder()
-            .launch((system_info.clone(), daemon_client.embedded))
-            .detach();
+        let software_page = SoftwarePage::detach((system_info.clone(), daemon_client.embedded));
 
-        let crash_page = CrashPage::builder()
-            .launch(String::new())
-            .forward(sender.input_sender(), |msg| msg);
+        let ui_sensitive = BoolBinding::new(false);
+        let page_navigation = PageNavigation::detach(PageNavigationInit {
+            pages: vec![
+                (
+                    PageId::Info,
+                    fl!(I18N, "info-page"),
+                    info_page.widget().clone().upcast(),
+                ),
+                (
+                    PageId::Oc,
+                    fl!(I18N, "oc-page"),
+                    oc_page.widget().clone().upcast(),
+                ),
+                (
+                    PageId::Thermals,
+                    fl!(I18N, "thermals-page"),
+                    thermals_page.widget().clone().upcast(),
+                ),
+                (
+                    PageId::Software,
+                    fl!(I18N, "software-page"),
+                    software_page.widget().clone().upcast(),
+                ),
+                (
+                    PageId::Displays,
+                    fl!(I18N, "displays-page"),
+                    displays_page.widget().clone().upcast(),
+                ),
+                (
+                    PageId::ProcessMonitor,
+                    fl!(I18N, "process-monitor-page"),
+                    process_monitor_page.widget().clone().upcast(),
+                ),
+            ],
+            parent: root.clone(),
+            sensitive: ui_sensitive.clone(),
+        });
 
-        let overdrive_dialog = OverdriveDialog::builder()
-            .launch((system_info.clone(), root.clone().upcast()))
-            .detach();
+        let crash_page = CrashPage::launch_default().forward(sender.input_sender(), |msg| msg);
 
-        let preferences_dialog = PreferencesDialog::builder()
-            .launch((system_info.clone(), root.clone()))
-            .detach();
+        let overdrive_dialog =
+            OverdriveDialog::detach((system_info.clone(), root.clone().upcast()));
 
-        let about_dialog = AboutDialog::builder().launch(root.clone()).detach();
-        let info_dialog = InfoDialog::builder()
-            .launch(root.clone())
-            .forward(sender.input_sender(), |msg| msg);
+        let preferences_dialog = PreferencesDialog::detach((system_info.clone(), root.clone()));
+
+        let about_dialog = AboutDialog::detach(root.clone());
+
+        let info_dialog =
+            InfoDialog::launch(root.clone()).forward(sender.input_sender(), |msg| msg);
 
         let graphs_window = GraphsWindow::detach_default();
-        let process_monitor_window = ProcessMonitorWindow::detach_default();
 
         let gpu_selector = GpuSelector::builder()
             .launch((devices, initial_gpu_id.clone()))
             .forward(sender.input_sender(), AppMsg::SelectGpu);
 
-        let profile_selector = ProfileSelector::builder()
-            .launch(())
-            .forward(sender.input_sender(), |msg| msg);
+        let profile_selector =
+            ProfileSelector::launch_default().forward(sender.input_sender(), |msg| msg);
 
         // create action group and actions for app menu
         // action group and actions are declared at the bottom of the file
         let mut actions = RelmActionGroup::<AppActionGroup>::new();
-        let application = root
-            .application()
-            .expect("Failed to get application from root window");
         setup_actions! {
-            (actions, ProcessMonitorAction, APP_BROKER.send(AppMsg::ShowProcessMonitor)),
+            (actions, HistoricalGraphsAction, APP_BROKER.send(AppMsg::ShowGraphsWindow)),
             (actions, GenerateDebugSnapshotAction, APP_BROKER.send(AppMsg::DebugSnapshot)),
             (actions, PreferencesAction, APP_BROKER.send(AppMsg::ShowPreferencesDialog)),
+            (actions, ServiceSetupAction, APP_BROKER.send(AppMsg::ShowServiceSetupDialog)),
             (actions, AboutAction, APP_BROKER.send(AppMsg::ShowAboutDialog)),
             (actions, QuitAction, APP_BROKER.send(AppMsg::Quit)),
         }
@@ -500,13 +494,13 @@ impl AsyncComponent for AppModel {
             gio_action
         };
         application.set_accelerators_for_action::<PreferencesAction>(&["<Control>comma"]);
+        application.set_accelerators_for_action::<HistoricalGraphsAction>(&["<Control>g"]);
         application.set_accelerators_for_action::<QuitAction>(&["<Control>q"]);
         root.insert_action_group(AppActionGroup::NAME, Some(&actions.into_action_group()));
 
         let mut model = AppModel {
             daemon_client,
             graphs_window,
-            process_monitor_window,
             overdrive_dialog,
             preferences_dialog,
             about_dialog,
@@ -516,9 +510,14 @@ impl AsyncComponent for AppModel {
             thermals_page,
             software_page,
             crash_page,
+            displays_page,
+            process_monitor_page,
+            page_navigation,
             gpu_selector,
             profile_selector,
-            ui_sensitive: BoolBinding::new(false),
+            service_setup_dialog: None,
+            ui_sensitive,
+            is_reconnecting: BoolBinding::new(false),
             stats_task_handle: None,
             settings_changed,
             system_info,
@@ -550,6 +549,8 @@ impl AsyncComponent for AppModel {
                 });
             }
 
+            root.application().unwrap().quit();
+
             glib::Propagation::Proceed
         });
 
@@ -560,33 +561,13 @@ impl AsyncComponent for AppModel {
                 .set_title(&page.title().unwrap_or_default());
         }
 
-        if let Some(err) = conn_err {
-            model
-                .info_dialog
-                .emit(InfoDialogMsg::Show(Box::new(InfoDialogData {
-                    id: InfoDialogId::EmbeddedDaemonInfo,
-                    heading: fl!(I18N, "daemon-info-heading"),
-                    body: fl!(
-                        I18N,
-                        "embedded-daemon-info",
-                        error_info = format!("Error info: {err:#}\n\n")
-                    ),
-                    selectable_text: Some("sudo systemctl enable --now lactd".to_string()),
-                    ..Default::default()
-                })));
-        }
-
-        if let Some(info) = version_mismatch_info {
-            model.info_dialog.emit(InfoDialogMsg::Show(Box::new(info)));
-        }
-
         let task_sender = sender.clone();
         sender.command(move |_, shutdown| {
             shutdown
                 .register(async move {
                     loop {
-                        sleep(Duration::from_millis(PROCESS_POLL_INTERVAL_MS)).await;
                         task_sender.input(AppMsg::FetchProcessList);
+                        sleep(Duration::from_millis(PROCESS_POLL_INTERVAL_MS)).await;
                     }
                 })
                 .drop_on_shutdown()
@@ -612,6 +593,8 @@ impl AsyncComponent for AppModel {
                     body: format!("{err:#}"),
                     ..Default::default()
                 })));
+
+            root.present();
         }
         self.update_view(widgets, sender);
     }
@@ -667,21 +650,56 @@ impl AppModel {
             AppMsg::ReloadData { full } => {
                 self.settings_changed.set_value(false);
 
-                let gpu_id = self.get_selected_gpu_id()?;
+                let gpu_id = Self::get_selected_gpu_id()?;
                 if full {
                     self.update_gpu_data_full(gpu_id, sender).await?;
                 } else {
                     self.update_gpu_data(gpu_id, sender).await?;
                 }
             }
+            AppMsg::ReloadApiInfo => {
+                let gpu_id = Self::get_selected_gpu_id()?;
+                match self.daemon_client.get_device_api_info(&gpu_id).await {
+                    Ok(api_info) => {
+                        self.software_page
+                            .emit(SoftwarePageMsg::DeviceApiInfo(Some(api_info)));
+                    }
+                    Err(err) => {
+                        error!("could not fetch API info: {err:#}");
+                        self.software_page.emit(SoftwarePageMsg::DeviceApiInfo(Some(
+                            DeviceApiInfo::default(),
+                        )));
+                    }
+                }
+            }
             AppMsg::ShowPreferencesDialog => {
                 self.preferences_dialog.emit(PreferencesDialogMsg::Show);
+            }
+            AppMsg::ExperimentalFeaturesChanged => {
+                sender.input(AppMsg::ReloadData { full: false });
             }
             AppMsg::ShowAboutDialog => {
                 self.about_dialog.emit(AboutDialogMsg::Show);
             }
             AppMsg::ShowOverdriveDialog => {
                 self.overdrive_dialog.emit(OverdriveDialogMsg::Show);
+            }
+            AppMsg::ShowServiceSetupDialog => {
+                let (manager_proxy, unit_proxy) = systemd::connect_unit_proxy().await?;
+
+                let params = ServiceSetupDialogParams {
+                    parent: root.clone().upcast(),
+                    initial_client: Ok((self.daemon_client.clone(), self.system_info.clone())),
+                    manager_proxy,
+                    unit_proxy,
+                };
+                let controller = ServiceSetupDialog::builder()
+                    .launch(params)
+                    .forward(sender.input_sender(), |_| AppMsg::ServiceSetupDialogClosed);
+                self.service_setup_dialog = Some(controller);
+            }
+            AppMsg::ServiceSetupDialogClosed => {
+                self.service_setup_dialog = None;
             }
             AppMsg::SelectProfile {
                 profile,
@@ -704,21 +722,9 @@ impl AppModel {
             }
             AppMsg::RenameProfile(old_name, new_name) => {
                 if old_name != new_name {
-                    let original_profile = self
-                        .daemon_client
-                        .get_profile(Some(old_name.clone()))
-                        .await
-                        .context("Could not get profile by old name")?
-                        .context("Original profile not found")?;
                     self.daemon_client
-                        .create_profile(new_name, ProfileBase::Provided(original_profile))
-                        .await
-                        .context("Could not create new profile")?;
-                    self.daemon_client
-                        .delete_profile(old_name)
-                        .await
-                        .context("Could not delete old name")?;
-
+                        .rename_profile(old_name, new_name)
+                        .await?;
                     sender.input(AppMsg::ReloadProfiles { state_sender: None });
                 }
             }
@@ -738,7 +744,7 @@ impl AppModel {
                     filters: vec![json_filter],
                     ..Default::default()
                 };
-                let file_picker = OpenDialog::builder().launch(settings);
+                let file_picker = OpenDialog::launch(settings);
                 file_picker.emit(OpenDialogMsg::Open);
                 let stream = file_picker.into_stream();
 
@@ -757,7 +763,7 @@ impl AppModel {
                         is_modal: true,
                         ..Default::default()
                     };
-                    let diag = SaveDialog::builder().launch(settings);
+                    let diag = SaveDialog::launch(settings);
                     diag.emit(SaveDialogMsg::SaveAs(format!(
                         "LACT-profile-{}.json",
                         name.as_deref().unwrap_or("default")
@@ -782,6 +788,8 @@ impl AppModel {
             }
             AppMsg::Stats(stats) => {
                 let update = PageUpdate::Stats(stats.clone());
+
+                self.info_page.emit(update.clone());
                 self.oc_page.emit(OcPageMsg::Update {
                     update: update.clone(),
                     initial: false,
@@ -796,7 +804,7 @@ impl AppModel {
                 });
             }
             AppMsg::ApplyChanges => {
-                self.apply_settings(self.get_selected_gpu_id()?, root, &sender)
+                self.apply_settings(Self::get_selected_gpu_id()?, root, &sender)
                     .await
                     .inspect_err(|_| {
                         sender.input(AppMsg::ReloadData { full: false });
@@ -806,7 +814,7 @@ impl AppModel {
                 sender.input(AppMsg::ReloadData { full: false });
             }
             AppMsg::ResetClocks => {
-                let gpu_id = self.get_selected_gpu_id()?;
+                let gpu_id = Self::get_selected_gpu_id()?;
                 self.daemon_client
                     .set_clocks_value(&gpu_id, SetClocksCommand::reset())
                     .await?;
@@ -816,7 +824,7 @@ impl AppModel {
                 sender.input(AppMsg::ReloadData { full: false });
             }
             AppMsg::ResetPmfw => {
-                let gpu_id = self.get_selected_gpu_id()?;
+                let gpu_id = Self::get_selected_gpu_id()?;
                 self.daemon_client.reset_pmfw(&gpu_id).await?;
                 self.daemon_client
                     .confirm_pending_config(ConfirmCommand::Confirm)
@@ -826,12 +834,8 @@ impl AppModel {
             AppMsg::ShowGraphsWindow => {
                 self.graphs_window.emit(GraphsWindowMsg::Show);
             }
-            AppMsg::ShowProcessMonitor => {
-                self.process_monitor_window
-                    .emit(ProcessMonitorWindowMsg::Show);
-            }
             AppMsg::DumpVBios => {
-                self.dump_vbios(&self.get_selected_gpu_id()?, root, sender.clone())
+                self.dump_vbios(Self::get_selected_gpu_id()?, root, sender.clone())
                     .await?;
             }
             AppMsg::DebugSnapshot => {
@@ -850,6 +854,25 @@ impl AppModel {
                 let result = self.daemon_client.disable_overdrive().await;
                 self.overdrive_dialog.emit(OverdriveDialogMsg::Loaded);
                 result?;
+            }
+            AppMsg::EnablePstateConfig => {
+                root.present();
+                self.info_dialog
+                    .emit(InfoDialogMsg::Show(Box::new(InfoDialogData {
+                        id: InfoDialogId::EnablePstateConfigConfirmation,
+                        heading: fl!(I18N, "enable-pstate-config"),
+                        body: fl!(I18N, "pstates-manual-needed"),
+                        confirmation: Some(InfoDialogConfirmation {
+                            confirm_label: fl!(I18N, "confirm"),
+                            cancel_label: fl!(I18N, "cancel"),
+                            appearance: adw::ResponseAppearance::Suggested,
+                            confirm_msg: AppMsg::EnablePstateConfigConfirmed,
+                        }),
+                        ..Default::default()
+                    })));
+            }
+            AppMsg::EnablePstateConfigConfirmed => {
+                self.oc_page.emit(OcPageMsg::EnablePstateConfig);
             }
             AppMsg::ResetConfig => {
                 self.info_dialog
@@ -871,13 +894,14 @@ impl AppModel {
                 sender.input(AppMsg::ReloadData { full: true });
             }
             AppMsg::FetchProcessList => {
-                if self.process_monitor_window.widget().is_visible()
-                    && let Ok(gpu_id) = self.get_selected_gpu_id()
+                if widgets.root_stack.visible_child_name().as_deref()
+                    == Some(PageId::ProcessMonitor.as_str())
+                    && let Ok(gpu_id) = Self::get_selected_gpu_id()
                 {
                     match self.daemon_client.get_process_list(&gpu_id).await {
                         Ok(process_list) => {
-                            self.process_monitor_window
-                                .emit(ProcessMonitorWindowMsg::Data(process_list));
+                            self.process_monitor_page
+                                .emit(ProcessMonitorPageMsg::Data(process_list));
                         }
                         Err(err) => {
                             warn!("could not fetch process list: {err:#}");
@@ -887,9 +911,13 @@ impl AppModel {
             }
             AppMsg::ConnectionStatus(status) => match status {
                 ConnectionStatusMsg::Disconnected => {
-                    widgets.reconnecting_dialog.present(Some(root))
+                    self.ui_sensitive.set(false);
+                    self.is_reconnecting.set(true);
                 }
-                ConnectionStatusMsg::Reconnected => widgets.reconnecting_dialog.force_close(),
+                ConnectionStatusMsg::Reconnected => {
+                    self.ui_sensitive.set(true);
+                    self.is_reconnecting.set(false);
+                }
             },
             AppMsg::EvaluateProfile(rule, sender) => {
                 match self.daemon_client.evaluate_profile_rule(rule).await {
@@ -908,6 +936,7 @@ impl AppModel {
                 self.reload_profiles(None).await?;
             }
             AppMsg::Crash(message) => {
+                self.page_navigation.emit(PageNavigationMsg::CloseWindows);
                 // we cannot be sure that the application is fully functional after a crash
                 // even though the main loop is restored via crash handler, we want user to restart
                 // this is why navigation controls are disabled
@@ -916,7 +945,9 @@ impl AppModel {
                 self.settings_changed.set_value(false);
 
                 self.ui_sensitive.set_value(true);
-                widgets.root_stack.set_visible_child_name("crash_page");
+                widgets
+                    .root_stack
+                    .set_visible_child_name(PageId::Crash.as_str());
                 self.crash_page.emit(message);
 
                 if let Some(handle) = self.stats_task_handle.take() {
@@ -986,12 +1017,14 @@ impl AppModel {
     }
 
     fn set_selected_gpu_id(gpu_id: String) {
-        CONFIG.write().edit(|config| {
-            config.selected_gpu = Some(gpu_id);
-        });
+        if !Self::get_selected_gpu_id().is_ok_and(|current_id| current_id == gpu_id) {
+            CONFIG.write().edit(|config| {
+                config.selected_gpu = Some(gpu_id);
+            });
+        }
     }
 
-    fn get_selected_gpu_id(&self) -> anyhow::Result<String> {
+    fn get_selected_gpu_id() -> anyhow::Result<String> {
         CONFIG
             .read()
             .selected_gpu
@@ -1026,10 +1059,12 @@ impl AppModel {
         sender: AsyncComponentSender<AppModel>,
     ) -> anyhow::Result<()> {
         self.ui_sensitive.set_value(false);
+        self.software_page
+            .emit(SoftwarePageMsg::DeviceApiInfo(None));
 
         let daemon_client = self.daemon_client.clone();
         let info_buf = daemon_client
-            .get_device_info(&gpu_id)
+            .get_device_info(&gpu_id, Some(false))
             .await
             .context("Could not fetch info")?;
         let info = Arc::new(info_buf);
@@ -1058,8 +1093,9 @@ impl AppModel {
             update: update.clone(),
             initial: true,
         });
-        self.software_page
-            .emit(SoftwarePageMsg::DeviceInfo(info.clone()));
+
+        sender.input(AppMsg::ReloadApiInfo);
+
         self.thermals_page.emit(ThermalsPageMsg::Update {
             update: update.clone(),
             initial: true,
@@ -1072,6 +1108,16 @@ impl AppModel {
             .unwrap_or(1.0);
         self.graphs_window
             .emit(GraphsWindowMsg::VramClockRatio(vram_clock_ratio));
+
+        let displays_info = self
+            .daemon_client
+            .get_displays_info(&gpu_id)
+            .await
+            .inspect_err(|err| {
+                warn!("could not fetch displays info: {err:#}");
+            })
+            .unwrap_or_default();
+        self.displays_page.emit(displays_info);
 
         let stats = self.update_gpu_data(gpu_id.clone(), sender).await?;
 
@@ -1103,6 +1149,18 @@ impl AppModel {
             .ok()
             .flatten();
 
+        let info = self
+            .daemon_client
+            .get_device_info(&gpu_id, Some(false))
+            .await
+            .context("Could not fetch info")?;
+        let info = Arc::new(info);
+
+        self.oc_page.emit(OcPageMsg::Update {
+            update: PageUpdate::Info(info),
+            initial: true,
+        });
+
         let stats = self
             .daemon_client
             .get_device_stats(&gpu_id)
@@ -1128,8 +1186,12 @@ impl AppModel {
                 None
             }
         };
-        self.oc_page
-            .emit(OcPageMsg::ClocksTable(maybe_clocks_table));
+        self.oc_page.emit(OcPageMsg::ClocksTable {
+            table: maybe_clocks_table,
+            vf_curve_is_configured: gpu_config
+                .as_ref()
+                .is_some_and(|config| !config.clocks_configuration.nvidia_gpu_vf_curve.is_empty()),
+        });
 
         let maybe_modes_table = match self
             .daemon_client
@@ -1173,44 +1235,42 @@ impl AppModel {
     ) -> anyhow::Result<()> {
         debug!("applying settings on gpu {gpu_id}");
 
-        let mut gpu_config = self
+        let stored_config = self
             .daemon_client
             .get_gpu_config(&gpu_id)
             .await
             .context("Could not get gpu config")?
             .unwrap_or_else(GpuConfig::default);
+        let oc = self.oc_page.model().serialize(&stored_config);
+        let mut gpu_config = GpuConfig {
+            power_cap: oc.power.power_cap,
+            performance_level: oc.power.performance_level,
+            power_mizer_mode: oc.power.power_mizer_mode,
+            power_profile_mode_index: oc.power.power_profile_mode_index,
+            custom_power_profile_mode_hueristics: oc.power.custom_power_profile_mode_hueristics,
+            clocks_configuration: oc.clocks_configuration,
+            power_states: oc.power_states,
+            uma_carveout: oc.uma_carveout,
+            ..stored_config
+        };
 
-        let cap = self.oc_page.model().get_power_cap();
-        if let Some(cap) = cap {
-            gpu_config.power_cap = Some(cap);
-        }
-
-        let performance_level = self.oc_page.model().get_performance_level();
-        if let Some(level) = performance_level {
-            gpu_config.performance_level = Some(level);
-            gpu_config.power_profile_mode_index = self.oc_page.model().get_power_profile_mode();
-
-            gpu_config.custom_power_profile_mode_hueristics = self
-                .oc_page
-                .model()
-                .get_power_profile_mode_custom_heuristics();
-        }
-
+        // fixme: switch to serialize()
         self.thermals_page.model().apply_config(&mut gpu_config);
-
-        self.oc_page
-            .model()
-            .apply_clocks_config(&mut gpu_config.clocks_configuration);
-
-        let enabled_power_states = self.oc_page.model().get_enabled_power_states();
-        gpu_config.power_states = enabled_power_states;
 
         let delay = self
             .daemon_client
             .set_gpu_config(&gpu_id, gpu_config)
             .await
             .context("Could not apply settings")?;
-        self.ask_settings_confirmation(delay, root, sender);
+        self.ask_settings_confirmation(
+            delay,
+            &self
+                .application
+                .active_window()
+                .filter(|window| window.is_visible())
+                .unwrap_or_else(|| root.clone().upcast()),
+            sender,
+        );
 
         sender.input(AppMsg::ReloadData { full: false });
 
@@ -1220,7 +1280,7 @@ impl AppModel {
     fn ask_settings_confirmation(
         &self,
         mut delay: u64,
-        window: &adw::ApplicationWindow,
+        window: &gtk::Window,
         sender: &AsyncComponentSender<AppModel>,
     ) {
         let dialog = adw::AlertDialog::builder()
@@ -1299,50 +1359,48 @@ impl AppModel {
 
     async fn dump_vbios(
         &self,
-        gpu_id: &str,
+        gpu_id: String,
         root: &adw::ApplicationWindow,
         sender: AsyncComponentSender<Self>,
     ) -> anyhow::Result<()> {
-        let vbios_data = self.daemon_client.dump_vbios(gpu_id).await?;
+        let vbios_data = self.daemon_client.dump_vbios(&gpu_id).await?;
 
-        let file_chooser = FileChooserDialog::new(
-            Some("Save VBIOS file"),
-            Some(root),
-            FileChooserAction::Save,
-            &[
-                ("Save", ResponseType::Accept),
-                ("Cancel", ResponseType::Cancel),
-            ],
-        );
-
-        let file_name_suffix = gpu_id
-            .split_once('-')
-            .map(|(id, _)| id.replace(':', "_"))
-            .unwrap_or_default();
-        file_chooser.set_current_name(&format!("{file_name_suffix}_vbios_dump.rom"));
-        file_chooser.run_async(clone!(
+        relm4::spawn_local(clone!(
             #[strong]
-            sender,
-            move |diag, response| {
-                diag.close();
-
-                if response == gtk::ResponseType::Accept
-                    && let Some(file) = diag.file()
+            root,
+            async move {
+                let result = match gtk::FileDialog::builder()
+                    .title("Save VBIOS file")
+                    .accept_label("Save")
+                    .initial_name(format!(
+                        "{}_vbios_dump.rom",
+                        gpu_id
+                            .split_once('-')
+                            .map(|(id, _)| id.replace(':', "_"))
+                            .unwrap_or_default()
+                    ))
+                    .modal(true)
+                    .build()
+                    .save_future(Some(&root))
+                    .await
                 {
-                    match file.path() {
-                        Some(path) => {
-                            if let Err(err) = std::fs::write(path, vbios_data)
-                                .context("Could not save vbios file")
-                            {
-                                sender.input(AppMsg::Error(Arc::new(err)));
-                            }
-                        }
-                        None => {
-                            sender.input(AppMsg::Error(Arc::new(anyhow!(
-                                "Selected file has an invalid path"
-                            ))));
-                        }
+                    Ok(file) => file
+                        .path()
+                        .context("Selected file has an invalid path")
+                        .and_then(|path| {
+                            std::fs::write(path, vbios_data).context("Could not save vbios file")
+                        }),
+                    Err(err)
+                        if err.matches(gtk::DialogError::Cancelled)
+                            || err.matches(gtk::DialogError::Dismissed) =>
+                    {
+                        Ok(())
                     }
+                    Err(err) => Err(err).context("Could not select VBIOS save destination"),
+                };
+
+                if let Err(err) = result {
+                    sender.input(AppMsg::Error(Arc::new(err)));
                 }
             }
         ));
@@ -1409,53 +1467,71 @@ fn start_stats_update_loop(
     })
 }
 
-#[cfg(not(test))]
-async fn create_connection() -> anyhow::Result<(DaemonClient, Option<anyhow::Error>)> {
+async fn create_connection(
+    root: &adw::ApplicationWindow,
+    sender: &relm4::AsyncComponentSender<AppModel>,
+) -> (DaemonClient, bool) {
+    if std::env::var("_LACT_DRM_SYSFS_PATH").is_ok() {
+        let client = create_embedded_connection()
+            .await
+            .expect("Could not spawn embedded daemon");
+        return (client, false);
+    }
+
     match DaemonClient::connect().await {
-        Ok(connection) => {
-            debug!("Established daemon connection");
-            Ok((connection, None))
-        }
+        Ok(client) => (client, false),
         Err(err) => {
-            info!("could not connect to socket: {err:#}");
-            info!("using a local daemon");
+            let configured_client = match connect_unit_proxy().await {
+                Ok((manager_proxy, unit_proxy)) => {
+                    let params = ServiceSetupDialogParams {
+                        parent: root.clone().upcast(),
+                        initial_client: Err(err),
+                        manager_proxy,
+                        unit_proxy,
+                    };
+                    let service_setup = ServiceSetupDialog::builder().launch(params).into_stream();
 
-            let (server_stream, client_stream) = UnixStream::pair()?;
-            client_stream.set_nonblocking(true)?;
-            server_stream.set_nonblocking(true)?;
-
-            std::thread::spawn(move || {
-                if let Err(err) = lact_daemon::run_embedded(server_stream) {
-                    error!("Builtin daemon error: {err}");
+                    service_setup
+                        .recv_one()
+                        .await
+                        .expect("Could not get client")
                 }
-            });
+                Err(setup_err) => {
+                    sender.input(AppMsg::Error(anyhow!("Could not connect to daemon: {err:#}\nPlease make sure the daemon is set up and running.\nGuided setup not available: {setup_err}").into()));
+                    None
+                }
+            };
 
-            let client = DaemonClient::from_stream(client_stream, true)?;
-            Ok((client, Some(err)))
+            let client = match configured_client {
+                Some(client) => client,
+                None => create_embedded_connection()
+                    .await
+                    .expect("Could not spawn embedded daemon"),
+            };
+            (client, true)
         }
     }
 }
 
-#[cfg(test)]
-async fn create_connection() -> anyhow::Result<(DaemonClient, Option<anyhow::Error>)> {
+async fn create_embedded_connection() -> anyhow::Result<DaemonClient> {
     let (server_stream, client_stream) = UnixStream::pair()?;
     client_stream.set_nonblocking(true)?;
     server_stream.set_nonblocking(true)?;
 
     std::thread::spawn(move || {
         if let Err(err) = lact_daemon::run_embedded(server_stream) {
-            panic!("Builtin daemon error: {err}");
+            error!("Builtin daemon error: {err}");
         }
     });
 
-    let client = DaemonClient::from_stream(client_stream, true)?;
-    Ok((client, None))
+    DaemonClient::from_stream(client_stream, true)
 }
 
 new_action_group!(pub AppActionGroup, "app");
-new_stateless_action!(pub ProcessMonitorAction, AppActionGroup, "show-process-monitor");
+new_stateless_action!(pub HistoricalGraphsAction, AppActionGroup, "show-historical-graphs");
 new_stateless_action!(pub GenerateDebugSnapshotAction, AppActionGroup, "generate-debug-snapshot");
 new_stateless_action!(pub DumpVBiosAction, AppActionGroup, "dump-vbios");
+new_stateless_action!(pub ServiceSetupAction, AppActionGroup, "service-setup");
 new_stateless_action!(pub PreferencesAction, AppActionGroup, "preferences");
 new_stateless_action!(pub AboutAction, AppActionGroup, "about");
 new_stateless_action!(pub QuitAction, AppActionGroup, "quit");

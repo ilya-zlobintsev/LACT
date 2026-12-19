@@ -1,41 +1,49 @@
+mod card_layout;
 mod clocks_frame;
-pub mod gpu_stats_section;
-mod performance_frame;
-mod power_cap_section;
+mod power_frame;
+mod power_profile_mode;
 mod power_states;
 mod vf_curve;
 
-use super::PageUpdate;
-use crate::app::pages::oc_page::gpu_stats_section::GpuStatsSectionMsg;
-use crate::app::pages::oc_page::vf_curve::{VfCurveEditor, VfCurveEditorMsg};
-use crate::app::{ext::RelmDefaultLauchable, msg::AppMsg};
+use crate::app::components::gpu_stats_section::{
+    GpuStat, GpuStatsSection, GpuStatsSectionConfig, GpuStatsSectionMsg,
+};
+use crate::app::pages::PageUpdate;
+use crate::app::utils::ext::RelmLaunchable as _;
+use crate::app::{msg::AppMsg, utils::ext::RelmDefaultLauchable};
+use adw::prelude::*;
 use amdgpu_sysfs::gpu_handle::{
     PerformanceLevel, PowerLevelKind, power_profile_mode::PowerProfileModesTable,
 };
-use clocks_frame::{ClocksFrame, ClocksFrameMsg};
-use gpu_stats_section::GpuStatsSection;
-use gtk::prelude::{BoxExt, OrientableExt, WidgetExt};
+use card_layout::{CardLayout, ColumnBias};
+use clocks_frame::{ClockDomain, ClocksFrame, ClocksFrameInit, ClocksFrameMsg};
 use indexmap::IndexMap;
 use lact_schema::config;
-use lact_schema::{ClocksTable, DeviceInfo, PowerStates};
-use performance_frame::{PerformanceFrame, PerformanceFrameMsg};
-use power_cap_section::{PowerCapMsg, PowerCapSection};
-use power_states::power_states_frame::{PowerStatesFrame, PowerStatesFrameMsg};
+use lact_schema::{ClocksTable, PowerStates};
+use power_frame::{PowerFrame, PowerFrameMsg, PowerFrameSerialized};
+use power_states::power_states_dialog::{PowerStatesDialog, PowerStatesDialogMsg};
 use relm4::binding::BoolBinding;
 use relm4::{ComponentController, ComponentParts, ComponentSender, RelmWidgetExt};
+use std::collections::HashSet;
 use std::sync::Arc;
-use tracing::debug;
+use vf_curve::{VfCurveEditor, VfCurveEditorInit, VfCurveEditorMsg};
 
 pub struct OcPage {
     stats_section: relm4::Controller<GpuStatsSection>,
-    device_info: Option<Arc<DeviceInfo>>,
 
-    performance_frame: relm4::Controller<PerformanceFrame>,
-    power_cap_section: relm4::Controller<PowerCapSection>,
-    power_states_frame: relm4::Controller<PowerStatesFrame>,
-    clocks_frame: relm4::Controller<ClocksFrame>,
+    power_frame: relm4::Controller<PowerFrame>,
+    power_states_dialog: relm4::Controller<PowerStatesDialog>,
+    gpu_clocks_frame: relm4::Controller<ClocksFrame>,
+    vram_clocks_frame: relm4::Controller<ClocksFrame>,
 
     vf_curve_editor: relm4::Controller<VfCurveEditor>,
+}
+
+pub struct OcPageSerialized {
+    pub power: PowerFrameSerialized,
+    pub clocks_configuration: config::ClocksConfiguration,
+    pub power_states: IndexMap<PowerLevelKind, Vec<u8>>,
+    pub uma_carveout: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -44,14 +52,21 @@ pub enum OcPageMsg {
         update: PageUpdate,
         initial: bool,
     },
-    ClocksTable(Option<ClocksTable>),
+    ClocksTable {
+        table: Option<ClocksTable>,
+        vf_curve_is_configured: bool,
+    },
     ProfileModesTable(Option<PowerProfileModesTable>),
     PowerStates {
         pstates: PowerStates,
         configured: bool,
     },
     PerformanceLevelChanged,
+    SetPerformanceLevel(PerformanceLevel),
+    EnablePstateConfig,
+    ShowPowerStates(ClockDomain),
     ShowVfCurveEditor,
+    VfCurveEditingToggled(bool),
 }
 
 #[relm4::component(pub)]
@@ -64,15 +79,32 @@ impl relm4::Component for OcPage {
     view! {
         gtk::Box {
             set_orientation: gtk::Orientation::Vertical,
-            set_spacing: 10,
+            set_spacing: 15,
             set_margin_all: 15,
             set_margin_top: 20, // align with gpu picker
 
             model.stats_section.widget(),
-            model.power_cap_section.widget(),
-            model.performance_frame.widget(),
-            model.power_states_frame.widget(),
-            model.clocks_frame.widget(),
+
+            gtk::Box {
+                set_layout_manager: Some(CardLayout::new([
+                    ColumnBias::Left,    // Core
+                    ColumnBias::Right,   // VRAM
+                    ColumnBias::Left,    // Power
+                ])),
+                set_valign: gtk::Align::Start,
+
+                model.gpu_clocks_frame.widget() {
+                    add_css_class: "oc-page-section",
+                },
+
+                model.vram_clocks_frame.widget() {
+                    add_css_class: "oc-page-section",
+                },
+
+                model.power_frame.widget() {
+                    add_css_class: "oc-page-section",
+                },
+            },
         },
     }
 
@@ -81,22 +113,50 @@ impl relm4::Component for OcPage {
         root: Self::Root,
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
-        let stats_section = GpuStatsSection::detach_default();
-        let power_cap_section = PowerCapSection::detach_default();
-        let clocks_frame = ClocksFrame::launch_default().forward(sender.input_sender(), |msg| msg);
-        let power_states_frame = PowerStatesFrame::detach_default();
-        let performance_frame =
-            PerformanceFrame::launch_default().forward(sender.input_sender(), |msg| msg);
+        let stats_section = GpuStatsSection::detach(GpuStatsSectionConfig {
+            stats: HashSet::from([
+                GpuStat::Throttling,
+                GpuStat::GpuClockTarget,
+                GpuStat::GpuVoltage,
+                GpuStat::Temperature,
+                GpuStat::GpuClock,
+                GpuStat::VramClock,
+                GpuStat::GpuUsage,
+                GpuStat::VramUsage,
+                GpuStat::GttUsage,
+                GpuStat::PowerUsage,
+                GpuStat::FanSpeed,
+                GpuStat::ExtraClocks,
+            ]),
+        });
+        let vf_curve_editing = BoolBinding::new(false);
+        let gpu_clocks_frame = ClocksFrame::launch(ClocksFrameInit {
+            domain: ClockDomain::Gpu,
+            vf_curve_editing: vf_curve_editing.clone(),
+            show_all_pstates: BoolBinding::new(false),
+        })
+        .forward(sender.input_sender(), |msg| msg);
+        let vram_clocks_frame = ClocksFrame::launch(ClocksFrameInit {
+            domain: ClockDomain::Vram,
+            vf_curve_editing: BoolBinding::new(false),
+            show_all_pstates: BoolBinding::new(false),
+        })
+        .forward(sender.input_sender(), |msg| msg);
+        let power_states_dialog =
+            PowerStatesDialog::launch_default().forward(sender.input_sender(), |msg| msg);
+        let power_frame = PowerFrame::launch_default().forward(sender.input_sender(), |msg| msg);
 
-        let vf_curve_editor = VfCurveEditor::builder().launch(settings_changed).detach();
+        let vf_curve_editor = VfCurveEditor::detach(VfCurveEditorInit {
+            global_settings_changed: settings_changed,
+            allow_editing: vf_curve_editing,
+        });
 
         let model = Self {
             stats_section,
-            device_info: None,
-            performance_frame,
-            power_cap_section,
-            power_states_frame,
-            clocks_frame,
+            power_frame,
+            power_states_dialog,
+            gpu_clocks_frame,
+            vram_clocks_frame,
             vf_curve_editor,
         };
 
@@ -110,13 +170,17 @@ impl relm4::Component for OcPage {
         widgets: &mut Self::Widgets,
         msg: Self::Input,
         sender: ComponentSender<Self>,
-        _root: &Self::Root,
+        root: &Self::Root,
     ) {
         match msg {
             OcPageMsg::Update { update, initial } => match &update {
                 PageUpdate::Stats(stats) => {
-                    self.power_states_frame
-                        .emit(PowerStatesFrameMsg::Stats(stats.clone()));
+                    self.power_states_dialog
+                        .emit(PowerStatesDialogMsg::Stats(stats.clone()));
+                    self.gpu_clocks_frame
+                        .emit(ClocksFrameMsg::Stats(stats.clone()));
+                    self.vram_clocks_frame
+                        .emit(ClocksFrameMsg::Stats(stats.clone()));
 
                     self.stats_section
                         .emit(GpuStatsSectionMsg::Stats(stats.clone()));
@@ -125,55 +189,65 @@ impl relm4::Component for OcPage {
                         .emit(VfCurveEditorMsg::Stats(stats.clone()));
 
                     if initial {
-                        self.power_cap_section
-                            .emit(PowerCapMsg::Update(update.clone()));
-
-                        if stats.power.cap_current.is_some() {
-                            self.power_cap_section.widget().set_visible(true);
-                        } else {
-                            self.power_cap_section.widget().set_visible(false);
-                        }
-
-                        self.performance_frame
-                            .emit(PerformanceFrameMsg::PerformanceLevel(
-                                stats.performance_level,
-                            ));
-                        sender.input(OcPageMsg::PerformanceLevelChanged);
+                        self.power_frame.emit(PowerFrameMsg::Stats(stats.clone()));
                     }
                 }
                 PageUpdate::Info(info) => {
                     let vram_clock_ratio = info.vram_clock_ratio();
 
-                    self.device_info = Some(info.clone());
                     self.stats_section
                         .emit(GpuStatsSectionMsg::Info(info.clone()));
-                    self.power_states_frame
-                        .emit(PowerStatesFrameMsg::VramClockRatio(vram_clock_ratio));
-                    self.clocks_frame
+                    self.power_states_dialog
+                        .emit(PowerStatesDialogMsg::VramClockRatio(vram_clock_ratio));
+                    self.vram_clocks_frame
                         .emit(ClocksFrameMsg::VramRatio(vram_clock_ratio));
+
+                    let uma_carveout = info
+                        .drm_info
+                        .as_ref()
+                        .and_then(|info| info.amd_uma_carveout.clone());
+                    self.vram_clocks_frame
+                        .emit(ClocksFrameMsg::UmaCarveout(uma_carveout));
                 }
             },
-            OcPageMsg::ClocksTable(table) => {
+            OcPageMsg::ClocksTable {
+                table,
+                vf_curve_is_configured,
+            } => {
                 let table = table.map(Arc::new);
 
-                self.clocks_frame
-                    .emit(ClocksFrameMsg::Clocks(table.clone()));
+                self.gpu_clocks_frame.emit(ClocksFrameMsg::Clocks {
+                    table: table.clone(),
+                    vf_curve_is_configured,
+                });
+                self.vram_clocks_frame.emit(ClocksFrameMsg::Clocks {
+                    table: table.clone(),
+                    vf_curve_is_configured,
+                });
                 self.vf_curve_editor
                     .emit(VfCurveEditorMsg::Clocks(table.clone()));
             }
             OcPageMsg::ProfileModesTable(modes_table) => {
-                self.performance_frame
-                    .emit(PerformanceFrameMsg::PowerProfileModes(modes_table));
+                self.power_frame
+                    .emit(PowerFrameMsg::PowerProfileModes(modes_table));
             }
             OcPageMsg::PowerStates {
                 pstates,
                 configured,
             } => {
-                self.power_states_frame
-                    .emit(PowerStatesFrameMsg::PowerStates {
+                self.power_states_dialog
+                    .emit(PowerStatesDialogMsg::PowerStates {
                         pstates: pstates.clone(),
                         configured,
                     });
+                self.gpu_clocks_frame
+                    .emit(ClocksFrameMsg::PowerStatesAvailable(
+                        !pstates.core.is_empty(),
+                    ));
+                self.vram_clocks_frame
+                    .emit(ClocksFrameMsg::PowerStatesAvailable(
+                        !pstates.vram.is_empty(),
+                    ));
                 self.stats_section
                     .emit(GpuStatsSectionMsg::PowerStates(Arc::new(pstates)));
                 sender.input(OcPageMsg::PerformanceLevelChanged);
@@ -181,18 +255,40 @@ impl relm4::Component for OcPage {
             OcPageMsg::PerformanceLevelChanged => {
                 let custom_pstates_configurable =
                     self.get_performance_level() == Some(PerformanceLevel::Manual);
-                self.power_states_frame
-                    .emit(PowerStatesFrameMsg::Configurable(
+                self.power_states_dialog
+                    .emit(PowerStatesDialogMsg::Configurable(
                         custom_pstates_configurable,
                     ));
 
-                self.power_states_frame
-                    .emit(PowerStatesFrameMsg::PerformanceLevel(
+                self.power_states_dialog
+                    .emit(PowerStatesDialogMsg::PerformanceLevel(
                         self.get_performance_level(),
                     ));
             }
+            OcPageMsg::SetPerformanceLevel(level) => {
+                self.power_frame
+                    .emit(PowerFrameMsg::SetPerformanceLevel(level));
+            }
+            OcPageMsg::EnablePstateConfig => {
+                self.power_states_dialog
+                    .emit(PowerStatesDialogMsg::EnableWithManualPerformanceLevel);
+            }
+            OcPageMsg::ShowPowerStates(domain) => {
+                self.power_states_dialog.emit(PowerStatesDialogMsg::Show {
+                    domain,
+                    parent: root.clone().upcast(),
+                });
+            }
             OcPageMsg::ShowVfCurveEditor => {
                 self.vf_curve_editor.emit(VfCurveEditorMsg::Show);
+            }
+            OcPageMsg::VfCurveEditingToggled(enabled) => {
+                if enabled {
+                    self.gpu_clocks_frame
+                        .emit(ClocksFrameMsg::ResetGpuClockOffsets);
+                } else {
+                    self.vf_curve_editor.emit(VfCurveEditorMsg::ResetCurve);
+                }
             }
         }
 
@@ -202,42 +298,31 @@ impl relm4::Component for OcPage {
 
 impl OcPage {
     pub fn get_performance_level(&self) -> Option<PerformanceLevel> {
-        self.performance_frame.model().performance_level()
+        self.power_frame.model().performance_level()
     }
 
-    pub fn get_power_profile_mode(&self) -> Option<u16> {
-        self.performance_frame.model().power_profile_mode()
-    }
-
-    pub fn get_power_profile_mode_custom_heuristics(&self) -> Vec<Vec<Option<i32>>> {
-        self.performance_frame
-            .model()
-            .power_profile_mode_custom_heuristics()
-    }
-
-    pub fn get_power_cap(&self) -> Option<f64> {
-        self.power_cap_section.model().get_user_cap()
-    }
-
-    pub fn apply_clocks_config(&self, config: &mut config::ClocksConfiguration) {
-        let commands = self.clocks_frame.model().get_commands();
-
-        debug!("applying clocks commands {commands:#?}");
-
-        for command in commands {
-            config.apply_clocks_command(&command);
-        }
-
+    // stored_config is temporary here, long term serialization should be derevied from SettingRow values
+    pub fn serialize(&self, stored_config: &config::GpuConfig) -> OcPageSerialized {
+        let mut clocks = self.vram_clocks_frame.model().serialize(
+            self.gpu_clocks_frame
+                .model()
+                .serialize(stored_config.clocks_configuration.clone())
+                .clocks_configuration,
+        );
         if !self.vf_curve_editor.model().is_empty() {
-            config.gpu_vf_curve = self.vf_curve_editor.model().get_configured_curve();
+            clocks.clocks_configuration.nvidia_gpu_vf_curve =
+                self.vf_curve_editor.model().get_configured_curve();
         }
-    }
-
-    pub fn get_enabled_power_states(&self) -> IndexMap<PowerLevelKind, Vec<u8>> {
-        if self.performance_frame.model().performance_level() == Some(PerformanceLevel::Manual) {
-            self.power_states_frame.model().get_enabled_power_states()
-        } else {
-            IndexMap::new()
+        OcPageSerialized {
+            power: self.power_frame.model().serialize(),
+            clocks_configuration: clocks.clocks_configuration,
+            power_states: if self.get_performance_level() == Some(PerformanceLevel::Manual) {
+                self.power_states_dialog.model().get_enabled_power_states()
+            } else {
+                IndexMap::new()
+            },
+            // Avoids applying the setting if it's the default but doesn't wipe it if it's unchanged in the UI
+            uma_carveout: clocks.uma_carveout.or(stored_config.uma_carveout),
         }
     }
 }

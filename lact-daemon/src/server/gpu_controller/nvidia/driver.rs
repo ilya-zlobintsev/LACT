@@ -1,13 +1,16 @@
 use std::{
-    ffi::c_void,
     fs::File,
     mem,
-    os::fd::{AsRawFd, RawFd},
+    os::fd::{AsRawFd, OwnedFd, RawFd},
     ptr,
 };
 
 use crate::bindings::nvidia::{
-    NV_ESC_REGISTER_FD, NV_ESC_RM_ALLOC, NV_ESC_RM_CONTROL, NV_IOCTL_MAGIC, NV01_DEVICE_0,
+    DRM_COMMAND_BASE, DRM_IOCTL_BASE, DRM_NVIDIA_GET_DPY_ID_FOR_CONNECTOR_ID, NV_ESC_REGISTER_FD,
+    NV_ESC_RM_ALLOC, NV_ESC_RM_CONTROL, NV_IOCTL_MAGIC, NV0000_CTRL_CMD_GPU_GET_ATTACHED_IDS,
+    NV0000_CTRL_CMD_GPU_GET_ID_INFO_V2, NV0000_CTRL_CMD_GPU_GET_PCI_INFO,
+    NV0000_CTRL_GPU_GET_ATTACHED_IDS_PARAMS, NV0000_CTRL_GPU_GET_ID_INFO_V2_PARAMS,
+    NV0000_CTRL_GPU_GET_PCI_INFO_PARAMS, NV0000_CTRL_GPU_INVALID_ID, NV01_DEVICE_0,
     NV20_SUBDEVICE_0, NV0080_ALLOC_PARAMETERS, NV2080_ALLOC_PARAMETERS,
     NV2080_CTRL_CMD_FB_GET_INFO, NV2080_CTRL_CMD_GR_GET_GLOBAL_SM_ORDER,
     NV2080_CTRL_CMD_GR_GET_ROP_INFO, NV2080_CTRL_FB_GET_INFO_PARAMS, NV2080_CTRL_FB_INFO,
@@ -27,35 +30,44 @@ use crate::bindings::nvidia::{
     NV2080_CTRL_FB_INFO_RAM_TYPE_GDDR5X, NV2080_CTRL_FB_INFO_RAM_TYPE_GDDR6,
     NV2080_CTRL_FB_INFO_RAM_TYPE_GDDR6X, NV2080_CTRL_FB_INFO_RAM_TYPE_GDDR7,
     NV2080_CTRL_FB_INFO_RAM_TYPE_HBM1, NV2080_CTRL_FB_INFO_RAM_TYPE_HBM2,
-    NV2080_CTRL_FB_INFO_RAM_TYPE_HBM3, NV2080_CTRL_FB_INFO_RAM_TYPE_LPDDR2,
-    NV2080_CTRL_FB_INFO_RAM_TYPE_LPDDR4, NV2080_CTRL_FB_INFO_RAM_TYPE_LPDDR5,
-    NV2080_CTRL_FB_INFO_RAM_TYPE_SDDR4, NV2080_CTRL_FB_INFO_RAM_TYPE_SDRAM,
-    NV2080_CTRL_FB_INFO_RAM_TYPE_UNKNOWN, NV2080_CTRL_GR_GET_GLOBAL_SM_ORDER_PARAMS,
-    NV2080_CTRL_GR_GET_ROP_INFO_PARAMS, NVOS21_PARAMETERS, NVOS54_PARAMETERS, NVOS64_PARAMETERS,
-    NvHandle,
+    NV2080_CTRL_FB_INFO_RAM_TYPE_HBM3, NV2080_CTRL_FB_INFO_RAM_TYPE_HBM4,
+    NV2080_CTRL_FB_INFO_RAM_TYPE_LPDDR2, NV2080_CTRL_FB_INFO_RAM_TYPE_LPDDR4,
+    NV2080_CTRL_FB_INFO_RAM_TYPE_LPDDR5, NV2080_CTRL_FB_INFO_RAM_TYPE_SDDR4,
+    NV2080_CTRL_FB_INFO_RAM_TYPE_SDRAM, NV2080_CTRL_FB_INFO_RAM_TYPE_UNKNOWN,
+    NV2080_CTRL_GR_GET_GLOBAL_SM_ORDER_PARAMS, NV2080_CTRL_GR_GET_ROP_INFO_PARAMS,
+    NVOS21_PARAMETERS, NVOS54_PARAMETERS, NVOS64_PARAMETERS, NvHandle, NvU32,
+    drm_nvidia_get_dpy_id_for_connector_id_params,
 };
+#[cfg(feature = "display-info")]
+use crate::bindings::nvidia::{
+    NV04_DISPLAY_COMMON, NV0073_CTRL_CMD_DP_GET_LINK_CONFIG, NV0073_CTRL_DP_GET_LINK_CONFIG_PARAMS,
+};
+use crate::server::gpu_controller::PciSlotInfo;
 use anyhow::{Context, bail};
 use lact_schema::RopInfo;
 use nix::ioctl_readwrite;
 
 pub struct DriverHandle {
-    nvidiactl_fd: File,
+    nvidiactl_fd: OwnedFd,
     #[allow(dead_code)]
-    device_fd: File,
+    device_fd: OwnedFd,
 
     client_handle: NvHandle,
     #[allow(dead_code)]
     device_handle: NvHandle,
     subdevice_handle: NvHandle,
+    #[cfg(feature = "display-info")]
+    display_handle: Option<NvHandle>,
 }
 
 impl DriverHandle {
-    pub fn open(minor_number: u32) -> anyhow::Result<Self> {
-        let nvidiactl_fd = File::options()
+    pub fn open(minor_number: u32, expected_slot: &PciSlotInfo) -> anyhow::Result<Self> {
+        let nvidiactl_fd: OwnedFd = File::options()
             .read(true)
             .write(true)
             .open("/dev/nvidiactl")
-            .context("Could not open nvidiactl")?;
+            .context("Could not open nvidiactl")?
+            .into();
 
         let client_handle: NvHandle = unsafe {
             let mut client_request: NVOS21_PARAMETERS = mem::zeroed();
@@ -63,66 +75,59 @@ impl DriverHandle {
             client_request.hObjectNew
         };
 
-        let device_fd = File::options()
+        let rm_device_id = unsafe {
+            Self::query_device_id(nvidiactl_fd.as_raw_fd(), client_handle, expected_slot)?
+        };
+
+        let device_fd: OwnedFd = File::options()
             .read(true)
             .write(true)
             .open(format!("/dev/nvidia{minor_number}"))
-            .context("Could not open nvidia device")?;
+            .context("Could not open nvidia device")?
+            .into();
 
         let device_handle: NvHandle = unsafe {
             register_fd(device_fd.as_raw_fd(), &mut nvidiactl_fd.as_raw_fd())?;
 
             let mut alloc_params: NV0080_ALLOC_PARAMETERS = mem::zeroed();
-            alloc_params.deviceId = minor_number;
-            let mut request = NVOS64_PARAMETERS {
-                hRoot: client_handle,
-                hObjectParent: client_handle,
-                hObjectNew: 0,
-                hClass: NV01_DEVICE_0,
-                pAllocParms: ptr::from_mut(&mut alloc_params).cast::<c_void>(),
-                pRightsRequested: ptr::null_mut(),
-                paramsSize: 0,
-                flags: 0,
-                status: 0,
-            };
+            alloc_params.deviceId = rm_device_id;
 
-            rm_alloc_nvos64(nvidiactl_fd.as_raw_fd(), &raw mut request)?;
-
-            if request.status != 0 {
-                bail!(
-                    "Got error status {} on Nvidia device handle creation",
-                    request.status
-                );
-            }
-
-            request.hObjectNew
+            alloc_object(
+                client_handle,
+                client_handle,
+                NV01_DEVICE_0,
+                Some(&mut alloc_params),
+                nvidiactl_fd.as_raw_fd(),
+            )?
         };
 
         let subdevice_handle: NvHandle = unsafe {
             let mut alloc_params: NV2080_ALLOC_PARAMETERS = mem::zeroed();
 
-            let mut request = NVOS64_PARAMETERS {
-                hRoot: client_handle,
-                hObjectParent: device_handle,
-                hObjectNew: 0,
-                hClass: NV20_SUBDEVICE_0,
-                pAllocParms: ptr::from_mut(&mut alloc_params).cast(),
-                pRightsRequested: ptr::null_mut(),
-                paramsSize: 0,
-                flags: 0,
-                status: 0,
-            };
+            alloc_object(
+                client_handle,
+                device_handle,
+                NV20_SUBDEVICE_0,
+                Some(&mut alloc_params),
+                nvidiactl_fd.as_raw_fd(),
+            )?
+        };
 
-            rm_alloc_nvos64(nvidiactl_fd.as_raw_fd(), &raw mut request)?;
+        #[cfg(feature = "display-info")]
+        let display_handle = unsafe {
+            use tracing::warn;
 
-            if request.status != 0 {
-                bail!(
-                    "Got error status {} on Nvidia subdevice handle creation",
-                    request.status
-                );
-            }
-
-            request.hObjectNew
+            alloc_object::<()>(
+                client_handle,
+                device_handle,
+                NV04_DISPLAY_COMMON,
+                None,
+                nvidiactl_fd.as_raw_fd(),
+            )
+            .inspect_err(|err| {
+                warn!("could not allocate display handle: {err:#}");
+            })
+            .ok()
         };
 
         Ok(Self {
@@ -131,7 +136,71 @@ impl DriverHandle {
             client_handle,
             device_handle,
             subdevice_handle,
+            #[cfg(feature = "display-info")]
+            display_handle,
         })
+    }
+
+    // The RM device id used for NV01_DEVICE_0 may not match NVML minor number upon every boot.
+    // Resolve it by matching the controller's PCI slot against the driver's attached GPUs.
+    unsafe fn query_device_id(
+        nvidiactl_fd: RawFd,
+        client_handle: NvHandle,
+        expected_slot: &PciSlotInfo,
+    ) -> anyhow::Result<u32> {
+        let mut attached: NV0000_CTRL_GPU_GET_ATTACHED_IDS_PARAMS = unsafe { mem::zeroed() };
+        unsafe {
+            rm_control(
+                nvidiactl_fd,
+                client_handle,
+                client_handle,
+                NV0000_CTRL_CMD_GPU_GET_ATTACHED_IDS,
+                &mut attached,
+            )?;
+        }
+
+        for &gpu_id in &attached.gpuIds {
+            if gpu_id == NV0000_CTRL_GPU_INVALID_ID {
+                continue;
+            }
+
+            let mut pci_info: NV0000_CTRL_GPU_GET_PCI_INFO_PARAMS = unsafe { mem::zeroed() };
+            pci_info.gpuId = gpu_id;
+
+            unsafe {
+                if rm_control(
+                    nvidiactl_fd,
+                    client_handle,
+                    client_handle,
+                    NV0000_CTRL_CMD_GPU_GET_PCI_INFO,
+                    &mut pci_info,
+                )
+                .is_err()
+                {
+                    continue;
+                }
+            }
+
+            if pci_info.domain == u32::from(expected_slot.domain)
+                && pci_info.bus == expected_slot.bus
+                && pci_info.slot == expected_slot.dev
+            {
+                let mut id_info: NV0000_CTRL_GPU_GET_ID_INFO_V2_PARAMS = unsafe { mem::zeroed() };
+                id_info.gpuId = gpu_id;
+                unsafe {
+                    rm_control(
+                        nvidiactl_fd,
+                        client_handle,
+                        client_handle,
+                        NV0000_CTRL_CMD_GPU_GET_ID_INFO_V2,
+                        &mut id_info,
+                    )?;
+                }
+                return Ok(id_info.deviceInstance);
+            }
+        }
+
+        bail!("no Nvidia driver device found for pci slot {expected_slot:?}");
     }
 
     pub fn get_rop_info(&self) -> anyhow::Result<RopInfo> {
@@ -170,6 +239,7 @@ impl DriverHandle {
             NV2080_CTRL_FB_INFO_RAM_TYPE_HBM1 => "HBM1",
             NV2080_CTRL_FB_INFO_RAM_TYPE_HBM2 => "HBM2",
             NV2080_CTRL_FB_INFO_RAM_TYPE_HBM3 => "HBM3",
+            NV2080_CTRL_FB_INFO_RAM_TYPE_HBM4 => "HBM4",
 
             NV2080_CTRL_FB_INFO_RAM_TYPE_DDR1 => "DDR1",
             NV2080_CTRL_FB_INFO_RAM_TYPE_DDR2 => "DDR2",
@@ -215,6 +285,35 @@ impl DriverHandle {
         self.get_fb_info(NV2080_CTRL_FB_INFO_INDEX_L2CACHE_SIZE)
     }
 
+    #[cfg(feature = "display-info")]
+    pub fn get_dp_link_config(
+        &self,
+        display_id: u32,
+    ) -> anyhow::Result<NV0073_CTRL_DP_GET_LINK_CONFIG_PARAMS> {
+        let display_obj = self
+            .display_handle
+            .context("Display object not available")?;
+
+        let mut params = NV0073_CTRL_DP_GET_LINK_CONFIG_PARAMS {
+            subDeviceInstance: 0,
+            displayId: display_id,
+            laneCount: 0,
+            linkBW: 0,
+            dp2LinkBW: 0,
+            bFECEnabled: 0,
+        };
+
+        unsafe {
+            self.query_rm_control_on_object(
+                NV0073_CTRL_CMD_DP_GET_LINK_CONFIG,
+                display_obj,
+                &mut params,
+            )?;
+        }
+
+        Ok(params)
+    }
+
     fn get_fb_info(&self, stat_index: u32) -> anyhow::Result<u32> {
         let mut info_list = vec![NV2080_CTRL_FB_INFO {
             index: stat_index,
@@ -225,31 +324,103 @@ impl DriverHandle {
             fbInfoList: info_list.as_mut_ptr().cast(),
         };
 
-        self.query_rm_control(NV2080_CTRL_CMD_FB_GET_INFO, &mut params)?;
+        unsafe {
+            self.query_rm_control(NV2080_CTRL_CMD_FB_GET_INFO, &mut params)?;
+        }
 
         Ok(info_list[0].data)
     }
 
-    fn query_rm_control<T: Copy>(&self, cmd: u32, params: &mut T) -> anyhow::Result<()> {
-        let mut request = NVOS54_PARAMETERS {
-            hClient: self.client_handle,
-            hObject: self.subdevice_handle,
-            cmd,
-            flags: 0,
-            params: ptr::from_mut(params).cast(),
-            paramsSize: mem::size_of::<T>().try_into().unwrap(),
-            status: 0,
-        };
-        unsafe {
-            rm_control_nvos54(self.nvidiactl_fd.as_raw_fd(), &raw mut request)?;
-        }
-
-        if request.status != 0 {
-            bail!("Nvidia request failed with status {:x}", request.status);
-        }
-
-        Ok(())
+    unsafe fn query_rm_control<T: Copy>(&self, cmd: u32, params: &mut T) -> anyhow::Result<()> {
+        unsafe { self.query_rm_control_on_object(cmd, self.subdevice_handle, params) }
     }
+
+    unsafe fn query_rm_control_on_object<T: Copy>(
+        &self,
+        cmd: u32,
+        object: u32,
+        params: &mut T,
+    ) -> anyhow::Result<()> {
+        unsafe {
+            rm_control(
+                self.nvidiactl_fd.as_raw_fd(),
+                self.client_handle,
+                object,
+                cmd,
+                params,
+            )
+        }
+    }
+}
+
+#[cfg(feature = "display-info")]
+pub fn connector_id_to_display_id(connector_id: u32, drm_device: RawFd) -> anyhow::Result<u32> {
+    let mut params = drm_nvidia_get_dpy_id_for_connector_id_params {
+        connectorId: connector_id,
+        dpyId: 0,
+    };
+    unsafe {
+        get_dpy_id_for_connector_id(drm_device, &raw mut params)?;
+    }
+    Ok(params.dpyId)
+}
+
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn rm_control<T: Copy>(
+    nvidiactl_fd: RawFd,
+    client_handle: NvHandle,
+    object: NvHandle,
+    cmd: u32,
+    params: &mut T,
+) -> anyhow::Result<()> {
+    let mut request = NVOS54_PARAMETERS {
+        hClient: client_handle,
+        hObject: object,
+        cmd,
+        flags: 0,
+        params: ptr::from_mut(params).cast(),
+        paramsSize: mem::size_of::<T>().try_into().unwrap(),
+        status: 0,
+    };
+    rm_control_nvos54(nvidiactl_fd, &raw mut request)?;
+
+    if request.status != 0 {
+        bail!("Nvidia request failed with status {:x}", request.status);
+    }
+
+    Ok(())
+}
+
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn alloc_object<T>(
+    root: NvU32,
+    parent: NvU32,
+    class: NvU32,
+    alloc_params: Option<&mut T>,
+    nvidiactl_fd: RawFd,
+) -> anyhow::Result<NvU32> {
+    let mut request = NVOS64_PARAMETERS {
+        hRoot: root,
+        hObjectParent: parent,
+        hObjectNew: 0,
+        hClass: class,
+        pAllocParms: alloc_params.map_or(ptr::null_mut(), |params| ptr::from_mut(params).cast()),
+        pRightsRequested: ptr::null_mut(),
+        paramsSize: 0,
+        flags: 0,
+        status: 0,
+    };
+
+    rm_alloc_nvos64(nvidiactl_fd, &raw mut request)?;
+
+    if request.status != 0 {
+        bail!(
+            "Got error status {} on Nvidia object class {class} allocation",
+            request.status
+        );
+    }
+
+    Ok(request.hObjectNew)
 }
 
 ioctl_readwrite!(
@@ -273,4 +444,11 @@ ioctl_readwrite!(
     NV_IOCTL_MAGIC,
     NV_ESC_RM_CONTROL,
     NVOS54_PARAMETERS
+);
+
+ioctl_readwrite!(
+    get_dpy_id_for_connector_id,
+    DRM_IOCTL_BASE,
+    DRM_COMMAND_BASE + DRM_NVIDIA_GET_DPY_ID_FOR_CONNECTOR_ID,
+    drm_nvidia_get_dpy_id_for_connector_id_params
 );

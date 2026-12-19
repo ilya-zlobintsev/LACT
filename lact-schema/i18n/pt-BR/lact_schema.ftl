@@ -19,5 +19,4 @@ rebar = BAR redimensionável
 cpu-vram = VRAM acessível da CPU
 enabled = Habilitado
 subslices = Subfatias
-pcie-speed = Velocidade do link de PCIe
 disabled = Desabilitado

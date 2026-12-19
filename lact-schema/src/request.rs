@@ -15,8 +15,16 @@ pub enum Request<'a> {
     SystemInfo,
     DeviceInfo {
         id: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        include_api_info: Option<bool>,
+    },
+    DeviceApiInfo {
+        id: &'a str,
     },
     DeviceStats {
+        id: &'a str,
+    },
+    DisplaysInfo {
         id: &'a str,
     },
     DeviceClocksInfo {
@@ -85,6 +93,10 @@ pub enum Request<'a> {
         name: String,
         new_position: usize,
     },
+    RenameProfile {
+        name: String,
+        new_name: String,
+    },
     HoldProfile {
         name: String,
     },
@@ -110,6 +122,12 @@ pub enum Request<'a> {
     ProcessList {
         id: &'a str,
     },
+    DetachGpu {
+        id: &'a str,
+    },
+    ReattachGpu {
+        id: &'a str,
+    },
     EnableOverdrive,
     DisableOverdrive,
     GenerateSnapshot,
@@ -131,6 +149,7 @@ pub struct SetClocksCommand {
 }
 
 impl SetClocksCommand {
+    #[must_use]
     pub fn reset() -> Self {
         Self {
             r#type: ClockspeedType::Reset,
@@ -149,6 +168,7 @@ pub enum ClockspeedType {
     MinVoltage,
     MaxVoltage,
     VoltageOffset,
+    VoltageBoost,
 
     MaxMemoryClock,
     MinMemoryClock,

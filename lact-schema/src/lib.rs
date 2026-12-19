@@ -1,3 +1,6 @@
+#![warn(clippy::pedantic)]
+#![allow(clippy::missing_panics_doc, clippy::must_use_candidate)]
+
 #[cfg(feature = "args")]
 pub mod args;
 pub mod config;
@@ -15,17 +18,20 @@ pub use response::Response;
 
 use amdgpu_sysfs::{
     gpu_handle::{
-        PerformanceLevel, PowerLevelId,
+        PerformanceLevel, PowerLevelId, UmaCarveoutOption,
         fan_control::FanInfo,
         overdrive::{ClocksTable as _, ClocksTableGen as AmdClocksTableGen},
     },
     hw_mon::Temperature,
 };
 use indexmap::{IndexMap, IndexSet};
-use serde::{Deserialize, Serialize};
+use nvml_wrapper::enums::device::PowerMizerMode;
+
+use serde::{Deserialize, Serialize, de::value::StrDeserializer};
 use serde_with::skip_serializing_none;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    convert::Infallible,
     fmt::{self, Debug, Display, Write},
     str::FromStr,
     sync::Arc,
@@ -61,8 +67,36 @@ pub fn default_fan_curve() -> FanCurveMap {
     [(40, 0.3), (50, 0.35), (60, 0.5), (70, 0.75), (80, 1.0)].into()
 }
 
+#[allow(clippy::cast_precision_loss)]
 pub fn bytes_to_mib(bytes: u64) -> f64 {
     bytes as f64 / 1024.0 / 1024.0
+}
+
+const GPU_VENDOR_PREFIXES: &[&str] = &["AMD ", "NVIDIA ", "Intel "];
+
+pub fn clean_gpu_name(name: &str) -> &str {
+    let mut short = name.trim();
+
+    if let Some(marketing_name) = GPU_VENDOR_PREFIXES
+        .iter()
+        .find_map(|&prefix| short.strip_prefix(prefix))
+    {
+        short = marketing_name
+            .split_once('[')
+            .map_or(marketing_name, |(model, _)| model.trim_end());
+    } else if let Some((_, bracketed)) = short.split_once('[')
+        && let Some((model, _)) = bracketed.split_once(']')
+    {
+        // PCI device names carry the marketing name in brackets, e.g. "DG2 [Arc A770]"
+        short = model.trim();
+    }
+
+    short = GPU_VENDOR_PREFIXES
+        .iter()
+        .find_map(|&prefix| short.strip_prefix(prefix))
+        .unwrap_or(short);
+
+    short
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -71,13 +105,40 @@ pub struct Pong;
 #[skip_serializing_none]
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SystemInfo {
-    pub version: String,
-    pub commit: Option<String>,
-    pub profile: String,
+    #[serde(flatten)]
+    pub version: VersionInfo,
     pub distro: Option<String>,
     pub kernel_version: String,
     pub amdgpu_overdrive_enabled: Option<bool>,
     pub amdgpu_params_configurator: Option<AmdgpuParamsConfigurator>,
+}
+
+#[skip_serializing_none]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct VersionInfo {
+    pub version: String,
+    pub commit: Option<String>,
+    pub profile: String,
+}
+
+impl VersionInfo {
+    pub fn current() -> Self {
+        let profile = if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        }
+        .to_owned();
+        Self {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            commit: Some(GIT_COMMIT.to_owned()),
+            profile,
+        }
+    }
+
+    pub fn is_current(&self) -> bool {
+        *self == Self::current()
+    }
 }
 
 #[skip_serializing_none]
@@ -92,7 +153,7 @@ pub struct DeviceListEntry {
 impl Display for DeviceListEntry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.name {
-            Some(name) => Display::fmt(name, f),
+            Some(name) => Display::fmt(clean_gpu_name(name), f),
             None => Display::fmt(&self.id, f),
         }
     }
@@ -133,14 +194,13 @@ pub enum DeviceFlag {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct DeviceInfo {
     pub pci_info: Option<GpuPciInfo>,
-    #[serde(default)]
-    pub vulkan_instances: Vec<VulkanInfo>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub opencl_instances: Vec<OpenCLInfo>,
+    #[serde(flatten)]
+    pub api_info: DeviceApiInfo,
     pub driver: String,
     pub vbios_version: Option<String>,
     pub link_info: LinkInfo,
     pub drm_info: Option<DrmInfo>,
+    pub vram_size: Option<u64>,
     #[serde(default)]
     pub flags: Vec<DeviceFlag>,
 }
@@ -149,11 +209,10 @@ impl DeviceInfo {
     pub fn vram_clock_ratio(&self) -> f64 {
         self.drm_info
             .as_ref()
-            .map(|info| info.vram_clock_ratio)
-            .unwrap_or(1.0)
+            .map_or(1.0, |info| info.vram_clock_ratio)
     }
 
-    pub fn info_elements(&self, stats: Option<&DeviceStats>) -> Vec<(String, Option<String>)> {
+    pub fn info_elements(&self) -> Vec<(String, Option<String>)> {
         let pci_info = self.pci_info.as_ref();
 
         let mut gpu_model = self
@@ -202,9 +261,9 @@ impl DeviceInfo {
             );
 
             let _ = write!(card_model, " (0x{})", pci_info.subsystem_pci_info.model_id);
-        };
+        }
 
-        let mut elements = vec![
+        let mut elements = [
             (fl!(LANGUAGE_LOADER, "gpu-model"), Some(gpu_model)),
             (fl!(LANGUAGE_LOADER, "subvendor"), Some(card_manufacturer)),
             (fl!(LANGUAGE_LOADER, "subdevice"), Some(card_model)),
@@ -216,22 +275,15 @@ impl DeviceInfo {
                 fl!(LANGUAGE_LOADER, "vbios-version"),
                 self.vbios_version.clone(),
             ),
-        ];
-
-        if let Some(stats) = stats {
-            elements.push((
+            (
                 fl!(LANGUAGE_LOADER, "vram-size"),
-                stats
-                    .vram
-                    .total
-                    .map(|size| format!("{} Mb", bytes_to_mib(size))),
-            ));
-        }
-
-        let mut elements = elements
-            .into_iter()
-            .map(|(key, value)| (key.to_owned(), value))
-            .collect::<Vec<_>>();
+                self.vram_size
+                    .map(|size| format!("{} MiB", bytes_to_mib(size))),
+            ),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.clone(), value))
+        .collect::<Vec<_>>();
 
         if let Some(drm_info) = &self.drm_info {
             let mut vram_type = drm_info.vram_type.clone();
@@ -305,7 +357,7 @@ impl DeviceInfo {
                     } else {
                         fl!(LANGUAGE_LOADER, "disabled")
                     };
-                    elements.push((fl!(LANGUAGE_LOADER, "rebar"), Some(rebar.to_owned())));
+                    elements.push((fl!(LANGUAGE_LOADER, "rebar"), Some(rebar.clone())));
                 }
 
                 elements.push((
@@ -318,16 +370,16 @@ impl DeviceInfo {
             }
         }
 
-        if let (Some(max_link_speed), Some(max_link_width)) =
-            (&self.link_info.max_speed, &self.link_info.max_width)
-            && let (Some(current_link_speed), Some(current_link_width)) =
-                (&self.link_info.current_speed, &self.link_info.current_width)
-        {
-            elements.push((fl!(LANGUAGE_LOADER, "pcie-speed"), Some(format!("{current_link_speed} x{current_link_width} (Max: {max_link_speed} x{max_link_width})"))));
-        }
-
         elements
     }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct DeviceApiInfo {
+    #[serde(default)]
+    pub vulkan_instances: Vec<VulkanInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opencl_instances: Vec<OpenCLInfo>,
 }
 
 #[skip_serializing_none]
@@ -353,8 +405,17 @@ pub struct DrmInfo {
     pub memory_info: Option<DrmMemoryInfo>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub amd_ip_info: Vec<AmdIpInfo>,
+    pub amd_uma_carveout: Option<AmdUmaCarveout>,
     #[serde(flatten)]
     pub intel: IntelDrmInfo,
+}
+
+/// Options for iGPU UMA allocation
+#[skip_serializing_none]
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct AmdUmaCarveout {
+    pub options: Vec<UmaCarveoutOption>,
+    pub current: usize,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -402,7 +463,7 @@ pub struct IntelDrmInfo {
 }
 
 #[skip_serializing_none]
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct DrmMemoryInfo {
     pub cpu_accessible_used: u64,
     pub cpu_accessible_total: u64,
@@ -443,6 +504,16 @@ pub struct NvidiaClocksTable {
     pub vram_clock_range: Option<(u32, u32)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gpu_vf_curve: Vec<NvidiaVfPoint>,
+    #[serde(default)]
+    pub voltage_boost: Option<NvidiaVoltageBoost>,
+}
+
+/// Nvidia core voltage boost, in percent
+#[derive(Serialize, Deserialize, Default, Debug, Clone, Copy)]
+pub struct NvidiaVoltageBoost {
+    pub current: i32,
+    pub min: i32,
+    pub max: i32,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug, Clone, Copy)]
@@ -452,6 +523,8 @@ pub struct NvidiaVfPoint {
     pub voltage: u32,
     pub base_freq: u32,
     pub base_voltage: u32,
+    #[serde(default)]
+    pub freq_offset: i32,
 }
 
 /// Doc from `xe_gt_freq.c`
@@ -459,11 +532,11 @@ pub struct NvidiaVfPoint {
 #[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq, Eq)]
 pub struct IntelClocksTable {
     pub gt_freq: Option<(u64, u64)>,
-    /// - rpn_freq: The Render Performance (RP) N level, which is the minimal one.
+    /// - `rpn_freq`: The Render Performance (RP) N level, which is the minimal one.
     pub rpn_freq: Option<u64>,
-    /// - rpe_freq: The Render Performance (RP) E level, which is the efficient one.
+    /// - `rpe_freq`: The Render Performance (RP) E level, which is the efficient one.
     pub rpe_freq: Option<u64>,
-    /// - rp0_freq: The Render Performance (RP) 0 level, which is the maximum one.
+    /// - `rp0_freq`: The Render Performance (RP) 0 level, which is the maximum one.
     pub rp0_freq: Option<u64>,
 }
 
@@ -475,6 +548,7 @@ pub struct NvidiaClockOffset {
 }
 
 impl From<AmdClocksTableGen> for ClocksInfo {
+    #[allow(clippy::similar_names)]
     fn from(table: AmdClocksTableGen) -> Self {
         let max_sclk = table.get_max_sclk();
         let max_mclk = table.get_max_mclk();
@@ -542,13 +616,18 @@ pub struct PciInfo {
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct DeviceStats {
     pub fan: FanStats,
+    #[serde(default, skip_serializing_if = "NvidiaThermalInfo::is_empty")]
+    pub nvidia_thermal_info: NvidiaThermalInfo,
     pub clockspeed: ClockspeedStats,
     pub voltage: VoltageStats,
     pub vram: VramStats,
     pub power: PowerStats,
-    pub temps: HashMap<String, TemperatureEntry>,
+    pub temps: IndexMap<TemperatureKey, TemperatureEntry>,
     pub busy_percent: Option<u8>,
     pub performance_level: Option<PerformanceLevel>,
+    pub active_power_mizer_mode: Option<PowerMizerMode>,
+    pub active_pcie_link_speed: Option<String>,
+    pub supported_power_mizer_modes: Option<Vec<PowerMizerMode>>,
     pub active_power_states: Option<ActivePowerStates>,
     pub throttle_info: Option<BTreeMap<String, Vec<String>>>,
 }
@@ -559,6 +638,44 @@ pub struct ActivePowerStates {
     pub core: Option<PowerLevelId>,
     pub memory: Option<PowerLevelId>,
     pub pcie: Option<PowerLevelId>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TemperatureKey {
+    #[default]
+    Edge,
+    Junction,
+    Mem,
+    #[serde(untagged)]
+    Other(String),
+}
+
+impl From<&str> for TemperatureKey {
+    fn from(value: &str) -> Self {
+        let deserializer = StrDeserializer::<serde::de::value::Error>::new(value);
+        Self::deserialize(deserializer).expect("any string should be valid")
+    }
+}
+
+impl FromStr for TemperatureKey {
+    type Err = Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(Self::from(s))
+    }
+}
+
+impl Display for TemperatureKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = match self {
+            TemperatureKey::Edge => "edge",
+            TemperatureKey::Junction => "junction",
+            TemperatureKey::Mem => "mem",
+            TemperatureKey::Other(value) => value.as_str(),
+        };
+        f.write_str(s)
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -591,7 +708,7 @@ pub struct FanStats {
     pub pwm_max: Option<u32>,
     pub pwm_min: Option<u32>,
     pub temperature_range: Option<(i32, i32)>,
-    pub temperature_key: Option<String>,
+    pub temperature_key: Option<TemperatureKey>,
     pub spindown_delay_ms: Option<u64>,
     pub change_threshold: Option<u64>,
     /// Nvidia-only
@@ -602,9 +719,10 @@ pub struct FanStats {
 }
 
 impl FanStats {
+    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
     pub fn percent(&self) -> Option<u64> {
         self.pwm_current
-            .map(|pwm| ((pwm as f64 / u8::MAX as f64) * 100.0).round() as u64)
+            .map(|pwm| ((f64::from(pwm) / f64::from(u8::MAX)) * 100.0).round() as u64)
     }
 }
 
@@ -620,6 +738,19 @@ pub struct PmfwInfo {
 }
 
 #[skip_serializing_none]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NvidiaThermalInfo {
+    pub target_temp: Option<FanInfo>,
+    pub target_temp_default: Option<u32>,
+}
+
+impl NvidiaThermalInfo {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[skip_serializing_none]
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct ClockspeedStats {
     pub gpu_clockspeed: Option<u64>,
@@ -628,7 +759,7 @@ pub struct ClockspeedStats {
     pub target_gpu_clockspeed: Option<u64>,
     pub vram_clockspeed: Option<u64>,
     #[serde(default)]
-    pub sensors: HashMap<String, u64>,
+    pub sensors: IndexMap<String, u64>,
 }
 
 #[skip_serializing_none]
@@ -644,6 +775,8 @@ pub struct VoltageStats {
 pub struct VramStats {
     pub total: Option<u64>,
     pub used: Option<u64>,
+    pub gtt_total_usable: Option<u64>,
+    pub gtt_used: Option<u64>,
 }
 
 #[skip_serializing_none]
@@ -733,6 +866,18 @@ pub struct PmfwOptions {
 }
 
 impl PmfwOptions {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[skip_serializing_none]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NvidiaThermalOptions {
+    pub target_temperature: Option<u32>,
+}
+
+impl NvidiaThermalOptions {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
@@ -857,4 +1002,41 @@ impl ProcessUtilizationType {
 pub enum ProcessType {
     Graphics,
     Compute,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct DisplaysInfo {
+    pub displays: BTreeMap<String, DisplayInfo>,
+}
+
+#[skip_serializing_none]
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct DisplayInfo {
+    pub model: Option<String>,
+    pub manufacturer: Option<String>,
+    pub product_code: u16,
+    pub manufacture_date: Option<DisplayManufactureDate>,
+    pub size: Option<(u32, u32)>,
+    pub connector_type: DisplayConnector,
+    pub connector_id: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy)]
+pub struct DisplayManufactureDate {
+    pub year: u16,
+    pub week: u8,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub enum DisplayConnector {
+    DisplayPort {
+        lanes: Option<u16>,
+        /// Per-lane bandwidth in Mbps
+        bandwidth: Option<u32>,
+        embedded: bool,
+    },
+    Hdmi,
+    Dvi,
+    Vga,
+    Other,
 }

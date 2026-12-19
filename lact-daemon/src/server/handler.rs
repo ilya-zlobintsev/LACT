@@ -3,19 +3,30 @@ use super::{
     profiles::ProfileWatcherCommand,
     system::{self},
 };
+#[cfg(feature = "display-info")]
+use crate::server::display;
+use crate::system::{
+    polkit::{self, PolkitWrapper},
+    run_command,
+};
 use crate::{
     bindings::intel::IntelDrm,
     config::Config,
-    server::{gpu_controller::init_controller, profiles, system::DAEMON_VERSION},
+    server::{
+        ClientContext,
+        gpu_controller::{build_controller_info, init_controller},
+        profiles,
+        system::DAEMON_VERSION,
+    },
 };
-use crate::{server::gpu_controller::NvidiaLibs, system::run_command};
 use amdgpu_sysfs::gpu_handle::{
     PerformanceLevel, PowerLevelKind, power_profile_mode::PowerProfileModesTable,
 };
 use anyhow::{Context, anyhow, bail};
 use lact_schema::{
-    ClocksInfo, DeviceInfo, DeviceListEntry, DeviceStats, FanControlMode, FanOptions, PmfwOptions,
-    PowerStates, ProcessList, ProfileRule, ProfileWatcherState, ProfilesInfo,
+    ClocksInfo, DeviceApiInfo, DeviceInfo, DeviceListEntry, DeviceStats, DisplaysInfo,
+    FanControlMode, FanOptions, GpuPciInfo, PmfwOptions, PowerStates, ProcessList, ProfileRule,
+    ProfileWatcherState, ProfilesInfo,
     config::{
         FanControlSettings, FanCurve, GpuConfig, Profile, ProfileHooks, default_fan_static_speed,
     },
@@ -25,17 +36,12 @@ use lact_schema::{
 use libdrm_amdgpu_sys::LibDrmAmdgpu;
 use libflate::gzip;
 use nix::libc;
-#[cfg(all(not(test), feature = "nvidia"))]
-use nvml_wrapper::Nvml;
 use pciid_parser::Database;
+use serde::Serialize;
 use serde_json::json;
-#[cfg(not(test))]
-use std::collections::HashMap;
-#[cfg(all(not(test), feature = "nvidia"))]
-use std::sync::Arc;
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     env,
     fs::{self, File, Permissions},
     io::{BufWriter, Cursor, Write},
@@ -47,14 +53,18 @@ use std::{
 };
 use tokio::{
     process::Command,
+    select,
     sync::{RwLock, RwLockReadGuard, mpsc, oneshot},
     task::JoinHandle,
-    time::sleep,
+    time::{sleep, timeout},
 };
 use tracing::{debug, error, info, trace, warn};
+use zbus_polkit::policykit1;
 
 const CONTROLLERS_LOAD_RETRY_ATTEMPTS: u8 = 5;
 const CONTROLLERS_LOAD_RETRY_INTERVAL: u64 = 3;
+
+const PROFILE_WATCHER_EXIT_TIMEOUT: Duration = Duration::from_secs(1);
 
 const SNAPSHOT_GLOBAL_PATHS: &[&str] = &[
     "/sys/module/amdgpu/parameters",
@@ -80,6 +90,8 @@ const SNAPSHOT_EXCLUDED_FILENAME_PREFIXES: &[&str] = &[
     "graphics",
     "pcie_bw",
     "msi_irqs",
+    "mtd",
+    "intel_pmt",
 ];
 const CONFIG_RESET_CMDLINE_ARG: &str = "lact-reset";
 
@@ -98,20 +110,27 @@ pub struct Handler {
     profile_holds: ProfileHolds,
     profile_hold_snapshot: ProfileHoldSnapshot,
     next_hold_cookie: Rc<Cell<u64>>,
+    polkit_wrapper: Option<PolkitWrapper>,
+    ignored_gpu_ids: Rc<RwLock<Vec<String>>>,
+    reload_tx: Rc<mpsc::Sender<Duration>>,
 }
 
 impl<'a> Handler {
-    pub async fn new(config: Config) -> anyhow::Result<Self> {
+    pub async fn new(
+        config: Config,
+        polkit_wrapper: Option<PolkitWrapper>,
+    ) -> anyhow::Result<Self> {
         let base_path = drm_base_path();
         let pci_db = read_pci_db();
 
-        Self::with_base_path(&base_path, config, &pci_db).await
+        Self::with_base_path(&base_path, config, &pci_db, polkit_wrapper).await
     }
 
     pub(crate) async fn with_base_path(
         base_path: &Path,
         mut config: Config,
         pci_db: &Database,
+        polkit_proxy: Option<PolkitWrapper>,
     ) -> anyhow::Result<Self> {
         let mut controllers = BTreeMap::new();
 
@@ -119,7 +138,7 @@ impl<'a> Handler {
         // For such scenarios there is a retry logic when no GPUs were found,
         // or if some of the PCI devices don't have a drm entry yet.
         for i in 1..=CONTROLLERS_LOAD_RETRY_ATTEMPTS {
-            controllers = load_controllers(base_path, pci_db)?;
+            controllers = load_controllers(base_path, pci_db, &[], &config)?;
 
             let mut should_retry = false;
 
@@ -146,7 +165,7 @@ impl<'a> Handler {
                     .any(|item| item == CONFIG_RESET_CMDLINE_ARG)
                 {
                     // Save old config in a different file
-                    let datetime = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S");
+                    let datetime = jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S");
                     let backup_filename = format!("config.reset-{datetime}.yaml");
 
                     if let Err(err) =
@@ -175,6 +194,8 @@ impl<'a> Handler {
             config.save(&Cell::new(Instant::now()))?;
         }
 
+        let (reload_tx, reload_rx) = mpsc::channel(16);
+
         let handler = Self {
             gpu_controllers: Rc::new(RwLock::new(controllers)),
             config: Rc::new(RwLock::new(config)),
@@ -186,7 +207,11 @@ impl<'a> Handler {
             profile_holds: Rc::new(RefCell::new(Vec::new())),
             profile_hold_snapshot: Rc::new(RefCell::new(None)),
             next_hold_cookie: Rc::new(Cell::new(1)),
+            polkit_wrapper: polkit_proxy,
+            ignored_gpu_ids: Rc::new(RwLock::new(Vec::new())),
+            reload_tx: Rc::new(reload_tx),
         };
+
         if let Err(err) = handler.apply_current_config().await {
             error!("could not apply config: {err:#}");
         }
@@ -198,6 +223,8 @@ impl<'a> Handler {
         if handler.config.read().await.auto_switch_profiles {
             handler.start_profile_watcher().await;
         }
+
+        tokio::task::spawn_local(handle_reload_events(handler.clone(), reload_rx));
 
         // Eagerly release memory
         // `load_controllers` allocates and deallocates the entire PCI ID database,
@@ -216,13 +243,18 @@ impl<'a> Handler {
         apply_config_to_controllers(&controllers, &config).await
     }
 
-    pub async fn reload_gpus(&self) {
+    pub async fn notify_reload_gpus(&self, accum_interval: Duration) {
+        self.reload_tx.send(accum_interval).await.unwrap();
+    }
+
+    async fn reload_gpus(&self) {
         let mut controllers_guard = self.gpu_controllers.write().await;
         let config = self.config.read().await;
+        let detached_ids = self.ignored_gpu_ids.read().await;
 
         let base_path = drm_base_path();
         let pci_db = read_pci_db();
-        match load_controllers(&base_path, &pci_db) {
+        match load_controllers(&base_path, &pci_db, &detached_ids, &config) {
             Ok(new_controllers) => {
                 info!(
                     "GPU list reloaded with {} devices, reapplying configuration",
@@ -423,7 +455,23 @@ impl<'a> Handler {
         entries
     }
 
-    pub async fn get_device_info(&'a self, id: &str) -> anyhow::Result<DeviceInfo> {
+    pub async fn get_device_info(
+        &'a self,
+        id: &str,
+        include_api_info: Option<bool>,
+    ) -> anyhow::Result<DeviceInfo> {
+        let controllers = self.gpu_controllers.read().await;
+        let controller = controllers
+            .get(id)
+            .ok_or_else(|| anyhow!("Controller '{id}' not found"))?;
+
+        let unique_vendor = controller_vendor_is_unique(controller, id, &controllers);
+        let include_api_info = include_api_info.unwrap_or(true);
+
+        Ok(controller.get_info(unique_vendor, include_api_info).await)
+    }
+
+    pub async fn get_device_api_info(&'a self, id: &str) -> anyhow::Result<DeviceApiInfo> {
         let controllers = self.gpu_controllers.read().await;
         let controller = controllers
             .get(id)
@@ -431,7 +479,7 @@ impl<'a> Handler {
 
         let unique_vendor = controller_vendor_is_unique(controller, id, &controllers);
 
-        Ok(controller.get_info(unique_vendor).await)
+        Ok(controller.get_api_info(unique_vendor).await)
     }
 
     pub async fn get_gpu_stats(&'a self, id: &str) -> anyhow::Result<DeviceStats> {
@@ -444,6 +492,25 @@ impl<'a> Handler {
         let config = self.config.read().await;
         let gpu_config = config.gpus()?.get(id);
         self.controller_by_id(id).await?.get_clocks_info(gpu_config)
+    }
+
+    #[cfg(feature = "display-info")]
+    pub async fn get_displays_info(&'a self, id: &str) -> anyhow::Result<DisplaysInfo> {
+        let controller = self.controller_by_id(id).await?;
+        let common = controller.controller_info();
+
+        let mut info = display::get_base_displays_info(&common.sysfs_path)?;
+        if let Err(err) = controller.populate_displays_info(&mut info) {
+            warn!("failed to populate displays info: {err:#}");
+        }
+
+        Ok(info)
+    }
+
+    #[cfg(not(feature = "display-info"))]
+    #[expect(clippy::unused_async)]
+    pub async fn get_displays_info(&'a self, _id: &str) -> anyhow::Result<DisplaysInfo> {
+        Err(anyhow!("Daemon is compiled without display info support"))
     }
 
     pub async fn set_fan_control(&'a self, opts: FanOptions<'_>) -> anyhow::Result<u64> {
@@ -648,10 +715,10 @@ impl<'a> Handler {
     }
 
     pub async fn generate_snapshot(&self) -> anyhow::Result<String> {
-        let datetime = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S");
+        let datetime = jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S");
         let out_path = format!("/tmp/LACT-v{DAEMON_VERSION}-snapshot-{datetime}.tar.gz");
 
-        let out_file = File::create(&out_path)
+        let out_file = File::create_new(&out_path)
             .with_context(|| "Could not create output file at {out_path}")?;
         let out_writer = gzip::Encoder::new(BufWriter::new(out_file))
             .context("Could not create GZIP encoder")?;
@@ -760,7 +827,7 @@ impl<'a> Handler {
 
     pub(crate) async fn generate_snapshot_device_info(
         &self,
-    ) -> BTreeMap<String, serde_json::Value> {
+    ) -> BTreeMap<String, SnapshotDeviceInfo> {
         let controllers = self.gpu_controllers.read().await;
         let config = self.config.read().await;
 
@@ -771,14 +838,14 @@ impl<'a> Handler {
 
             let unique_vendor = controller_vendor_is_unique(controller, id, &controllers);
 
-            let data = json!({
-                "pci_info": controller.controller_info().pci_info.clone(),
-                "info": controller.get_info(unique_vendor).await,
-                "stats": controller.get_stats(gpu_config),
-                "clocks_info": controller.get_clocks_info(gpu_config).ok(),
-                "power_profile_modes": controller.get_power_profile_modes().ok(),
-                "power_states": controller.get_power_states(gpu_config),
-            });
+            let data = SnapshotDeviceInfo {
+                pci_info: controller.controller_info().pci_info.clone(),
+                info: controller.get_info(unique_vendor, true).await,
+                stats: controller.get_stats(gpu_config),
+                clocks_info: controller.get_clocks_info(gpu_config).ok(),
+                power_profile_modes: controller.get_power_profile_modes().ok(),
+                power_states: controller.get_power_states(gpu_config),
+            };
 
             map.insert(id.clone(), data);
         }
@@ -876,7 +943,12 @@ impl<'a> Handler {
         Ok(())
     }
 
-    pub async fn create_profile(&self, name: String, base: ProfileBase) -> anyhow::Result<()> {
+    pub async fn create_profile(
+        &self,
+        name: String,
+        base: ProfileBase,
+        ctx: &ClientContext,
+    ) -> anyhow::Result<()> {
         {
             let mut config = self.config.write().await;
             if config.profiles.contains_key(name.as_str()) {
@@ -887,7 +959,18 @@ impl<'a> Handler {
                 ProfileBase::Empty => Profile::default(),
                 ProfileBase::Default => config.default_profile(),
                 ProfileBase::Profile(name) => config.profile(&name)?.clone(),
-                ProfileBase::Provided(profile) => profile,
+                ProfileBase::Provided(profile) => {
+                    if !profile.hooks.is_empty() {
+                        self.check_auth(
+                            polkit::actions::PROFILE_HOOK,
+                            "User was not authorized to set profile rule hooks",
+                            ctx,
+                        )
+                        .await?;
+                    }
+
+                    profile
+                }
             };
             config.profiles.insert(name.into(), profile);
             config.save(&self.config_last_saved)?;
@@ -942,7 +1025,49 @@ impl<'a> Handler {
                 bail!("Provided index is out of bounds");
             }
 
-            config.profiles.swap_indices(current_index, new_position);
+            config.profiles.move_index(current_index, new_position);
+            config.save(&self.config_last_saved)?;
+        }
+
+        let tx = self.profile_watcher_tx.borrow().clone();
+        if let Some(tx) = tx {
+            let _ = tx.send(ProfileWatcherCommand::Update).await;
+        }
+
+        Ok(())
+    }
+
+    pub async fn rename_profile(&self, name: &str, new_name: String) -> anyhow::Result<()> {
+        if self
+            .profile_holds
+            .borrow()
+            .iter()
+            .any(|(_, n, _)| n.as_ref() == name)
+        {
+            bail!("Cannot rename profile '{name}' while it is held");
+        }
+
+        {
+            let mut config = self.config.write().await;
+
+            if config.profiles.contains_key(new_name.as_str()) {
+                bail!("Profile {new_name} already exists");
+            }
+
+            let (index, _, profile) = config
+                .profiles
+                .shift_remove_full(name)
+                .with_context(|| format!("Profile {name} not found"))?;
+
+            let new_name = Rc::<str>::from(new_name);
+            config
+                .profiles
+                .shift_insert(index, new_name.clone(), profile);
+
+            if config.current_profile.as_deref() == Some(name) {
+                config.current_profile = Some(new_name);
+            }
+
             config.save(&self.config_last_saved)?;
         }
 
@@ -959,7 +1084,17 @@ impl<'a> Handler {
         name: &str,
         rule: Option<ProfileRule>,
         hooks: ProfileHooks,
+        ctx: &ClientContext,
     ) -> anyhow::Result<()> {
+        if !hooks.is_empty() {
+            self.check_auth(
+                polkit::actions::PROFILE_HOOK,
+                "User was not authorized to set profile rule hooks",
+                ctx,
+            )
+            .await?;
+        }
+
         {
             let mut config = self.config.write().await;
             let profile = config
@@ -1003,6 +1138,24 @@ impl<'a> Handler {
                 "Automatic profile switching is not currently active"
             )),
         }
+    }
+
+    pub async fn detach_gpu(&self, gpu_id: &str) -> anyhow::Result<()> {
+        let _ = self.controller_by_id(gpu_id).await?;
+
+        self.ignored_gpu_ids.write().await.push(gpu_id.to_owned());
+        self.reload_gpus().await;
+
+        Ok(())
+    }
+
+    pub async fn reattach_gpu(&self, gpu_id: &str) -> anyhow::Result<()> {
+        self.ignored_gpu_ids.write().await.retain(|id| id != gpu_id);
+        self.reload_gpus().await;
+
+        let _ = self.controller_by_id(gpu_id).await?;
+
+        Ok(())
     }
 
     pub fn confirm_pending_config(&self, command: ConfirmCommand) -> anyhow::Result<()> {
@@ -1138,6 +1291,10 @@ impl<'a> Handler {
     }
 
     pub async fn cleanup(&self) {
+        if let Err(err) = timeout(PROFILE_WATCHER_EXIT_TIMEOUT, self.stop_profile_watcher()).await {
+            error!("profile watcher cleanup timed out after {err}");
+        }
+
         let disable_clocks_cleanup = self.config.read().await.daemon.disable_clocks_cleanup;
 
         let controllers = self.gpu_controllers.read().await;
@@ -1158,6 +1315,58 @@ impl<'a> Handler {
             controller.cleanup().await;
         }
     }
+
+    async fn check_auth(
+        &self,
+        action: &str,
+        error_msg: &str,
+        ctx: &ClientContext,
+    ) -> anyhow::Result<()> {
+        let polkit = self
+            .polkit_wrapper
+            .as_ref()
+            .context("Polkit not available, cannot ask for authorization")?;
+
+        let uid = ctx.uid.context("No client UID available")?;
+        let pid = ctx.pid.context("No client PID available")?;
+
+        let subject = match &ctx.pid_fd {
+            Some(pid_fd) if polkit.supports_pidfd() => {
+                policykit1::Subject::new_for_owner(pid_fd, uid)?
+            }
+            _ => policykit1::Subject::new_for_pid(pid, None, Some(uid))?,
+        };
+
+        let result = polkit
+            .proxy
+            .check_authorization(
+                &subject,
+                action,
+                &HashMap::new(),
+                policykit1::CheckAuthorizationFlags::ALLOW_USER_INTERACTION,
+                "",
+            )
+            .await
+            .context("Authorization could not be granted")?;
+
+        if result.is_authorized {
+            Ok(())
+        } else {
+            bail!("{error_msg}");
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "mock", derive(serde::Deserialize))]
+pub(crate) struct SnapshotDeviceInfo {
+    pub pci_info: GpuPciInfo,
+    pub info: DeviceInfo,
+    pub stats: DeviceStats,
+    #[serde(default)]
+    pub clocks_info: Option<ClocksInfo>,
+    pub power_profile_modes: Option<PowerProfileModesTable>,
+    pub power_states: PowerStates,
 }
 
 async fn apply_config_to_controllers(
@@ -1210,48 +1419,6 @@ pub(crate) fn read_pci_db() -> Database {
     })
 }
 
-#[cfg(any(test, not(feature = "nvidia")))]
-pub(crate) static NVML: LazyLock<Option<NvidiaLibs>> = LazyLock::new(|| None);
-
-#[cfg(all(not(test), feature = "nvidia"))]
-// SAFETY: We use global LazyLock to make sure it's safe.
-// Loading of shared libaries is unsafe
-// https://docs.rs/libloading/0.8.8/libloading/struct.Library.html#method.new
-#[allow(unused_unsafe)]
-pub(crate) static NVML: LazyLock<Option<NvidiaLibs>> =
-    LazyLock::new(|| match unsafe { Nvml::init() } {
-        Ok(nvml) => {
-            use crate::server::gpu_controller::NvApi;
-
-            // The config has to be re-read here, because a LazyLock cannot capture external variables into the init closure
-            let disable_nvapi = Config::load()
-                .ok()
-                .flatten()
-                .and_then(|config| config.daemon.disable_nvapi);
-
-            info!("Nvidia management library loaded");
-            let nvapi = if disable_nvapi == Some(true) {
-                info!("NvAPI support is disabled");
-                None
-            } else {
-                NvApi::new()
-                    .inspect(|_| {
-                        info!("NvAPI library loaded");
-                    })
-                    .inspect_err(|err| {
-                        warn!("could not load NvAPI library: {err:#}");
-                    })
-                    .ok()
-            };
-
-            Some((Arc::new(nvml), Arc::new(nvapi)))
-        }
-        Err(err) => {
-            error!("could not load Nvidia management library: {err}");
-            None
-        }
-    });
-
 pub(crate) static AMD_DRM: LazyLock<Option<LibDrmAmdgpu>> = LazyLock::new(|| {
     // SAFETY: We use global LazyLock to make sure it's safe.
     #[allow(unused_unsafe)]
@@ -1288,6 +1455,8 @@ pub(crate) static INTEL_DRM: LazyLock<Option<IntelDrm>> = LazyLock::new(|| {
 fn load_controllers(
     base_path: &Path,
     pci_db: &Database,
+    detached_ids: &[String],
+    config: &Config,
 ) -> anyhow::Result<BTreeMap<String, DynGpuController>> {
     let mut controllers = BTreeMap::new();
 
@@ -1305,15 +1474,36 @@ fn load_controllers(
             trace!("trying gpu controller at {:?}", entry.path());
             let device_path = entry.path().join("device");
 
-            match init_controller(device_path.clone(), pci_db) {
+            let info = match build_controller_info(device_path.clone(), pci_db) {
+                Ok(info) => info,
+                Err(err) => {
+                    error!(
+                        "could not read GPU info at '{}': {err:#}",
+                        device_path.display()
+                    );
+                    continue;
+                }
+            };
+            let id = info.build_id();
+
+            if detached_ids.contains(&id) {
+                info!("skipping GPU '{id}', as it is currently detached");
+                continue;
+            }
+
+            match init_controller(info, config) {
                 Ok(controller) => {
                     let info = controller.controller_info();
-                    let id = info.build_id();
 
                     info!(
-                        "initialized {} controller for GPU {id} at '{}'",
-                        info.driver,
-                        info.sysfs_path.display()
+                        "initialized {} controller for GPU {id} at '{}' ({})",
+                        controller.controller_type(),
+                        info.sysfs_path.display(),
+                        info.pci_info
+                            .device_pci_info
+                            .model
+                            .as_deref()
+                            .unwrap_or("<Unknown>"),
                     );
 
                     controllers.insert(id, controller);
@@ -1412,10 +1602,8 @@ fn add_path_to_archive(
     Ok(())
 }
 
-pub(crate) const DRM_PATH_OVERRIDE_ENV: &str = "_LACT_DRM_SYSFS_PATH";
-
 fn drm_base_path() -> PathBuf {
-    match env::var(DRM_PATH_OVERRIDE_ENV) {
+    match env::var("_LACT_DRM_SYSFS_PATH") {
         Ok(custom_path) => PathBuf::from(custom_path),
         Err(_) => PathBuf::from("/sys/class/drm"),
     }
@@ -1459,4 +1647,31 @@ fn controller_vendor_is_unique(
                 .vendor_id
                 == *vendor_id
     })
+}
+
+async fn handle_reload_events(handler: Handler, mut rx: mpsc::Receiver<Duration>) {
+    // Reload events often come in quick succession (usually from DRM devices initializing),
+    // this accumulation avoids unnecessarily reloading multiple times in such cases.
+    while let Some(interval) = rx.recv().await {
+        let timeout = sleep(interval);
+        tokio::pin!(timeout);
+
+        loop {
+            select! {
+                () = &mut timeout => {
+                    break
+                },
+                Some(new_interval) = rx.recv() => {
+                    let new_deadline = tokio::time::Instant::now() + new_interval;
+                    if new_deadline > timeout.deadline() {
+                        debug!("got another reload event in shrot interval, delaying reload");
+                        timeout.as_mut().reset(new_deadline);
+                    }
+                }
+            }
+        }
+
+        info!("got reload event, reloading GPUs");
+        handler.reload_gpus().await;
+    }
 }
