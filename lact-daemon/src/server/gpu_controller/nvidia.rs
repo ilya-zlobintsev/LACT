@@ -35,7 +35,7 @@ use nvml_wrapper::{
     Device, Nvml,
     bitmasks::device::{PowerMizerModes, ThrottleReasons},
     enum_wrappers::device::{Clock, PerformanceState, TemperatureSensor, TemperatureThreshold},
-    enums::device::{GpuLockedClocksSetting, PowerMizerMode, UsedGpuMemory},
+    enums::device::{DeviceArchitecture, GpuLockedClocksSetting, PowerMizerMode, UsedGpuMemory},
     error::NvmlError,
 };
 use std::{
@@ -59,6 +59,55 @@ const SUPPORTED_UTIL_TYPES: &[ProcessUtilizationType] = &[
 
 const VOLTAGE_BOOST_RANGE: RangeInclusive<i32> = 0..=100;
 
+struct FanSensors {
+    nvapi: Option<(Rc<NvApi>, NvPhysicalGpuHandle)>,
+    thermals_info: Option<Rc<NvApiThermChannelInfo>>,
+    arch: Option<DeviceArchitecture>,
+}
+
+impl FanSensors {
+    #[allow(clippy::cast_precision_loss)]
+    fn read(&self, device: &Device, key: &TemperatureKey) -> Option<f32> {
+        match key {
+            TemperatureKey::Edge => device
+                .temperature(TemperatureSensor::Gpu)
+                .ok()
+                .map(|temp| temp as f32),
+            TemperatureKey::Junction => {
+                let (nvapi, handle) = self.nvapi.as_ref()?;
+                let thermals_info = self.thermals_info.as_ref()?;
+                unsafe {
+                    let thermals = nvapi
+                        .therm_channel_get_status(*handle, thermals_info.mask())
+                        .ok()?;
+                    nvapi
+                        .read_hotspot(
+                            &thermals,
+                            thermals_info.hotspot_channel(),
+                            *handle,
+                            self.arch.as_ref(),
+                        )
+                        .map(|hotspot| hotspot as f32)
+                }
+            }
+            TemperatureKey::Mem => {
+                let (nvapi, handle) = self.nvapi.as_ref()?;
+                let thermals_info = self.thermals_info.as_ref()?;
+                unsafe {
+                    let thermals = nvapi
+                        .therm_channel_get_status(*handle, thermals_info.mask())
+                        .ok()?;
+                    thermals_info
+                        .vram_channel()
+                        .and_then(|channel| thermals.get_value(channel))
+                        .map(|vram| vram as f32)
+                }
+            }
+            TemperatureKey::Other(_) => None,
+        }
+    }
+}
+
 pub struct NvidiaGpuController {
     nvml: Rc<Nvml>,
     common: CommonControllerInfo,
@@ -67,7 +116,7 @@ pub struct NvidiaGpuController {
 
     nvapi: Option<(Rc<NvApi>, NvPhysicalGpuHandle)>,
     driver_handle: Option<DriverHandle>,
-    nvapi_thermals_info: Option<NvApiThermChannelInfo>,
+    nvapi_thermals_info: Option<Rc<NvApiThermChannelInfo>>,
 
     last_util_timestamp: Cell<Option<u64>>,
     // Store last applied offsets as a workaround when the driver doesn't tell us the current offset
@@ -120,7 +169,7 @@ impl NvidiaGpuController {
                         .ok()
                 });
 
-                (gpu_handle, thermals_info)
+                (gpu_handle, thermals_info.map(Rc::new))
             }
             None => (None, None),
         };
@@ -200,9 +249,15 @@ impl NvidiaGpuController {
         self.stop_fan_control().await?;
 
         let device = self.device();
-        device
-            .temperature(TemperatureSensor::Gpu)
-            .context("Could not read temperature")?;
+        let temp_key = settings.temperature_key.clone().unwrap_or_default();
+        let sensors = FanSensors {
+            nvapi: self.nvapi.clone(),
+            thermals_info: self.nvapi_thermals_info.clone(),
+            arch: device.architecture().ok(),
+        };
+        sensors
+            .read(&device, &temp_key)
+            .with_context(|| format!("Could not read temperature for sensor '{temp_key}'"))?;
 
         let fan_count = device.num_fans().context("Could not read fan count")?;
         if fan_count == 0 {
@@ -219,7 +274,7 @@ impl NvidiaGpuController {
 
         let nvml = self.nvml.clone();
         let pci_slot_id = self.common.pci_slot_name.clone();
-        debug!("spawning new fan control task");
+        debug!("spawning new fan control task for sensor '{temp_key}'");
 
         let handle = tokio::task::spawn_local(async move {
             let mut device = nvml
@@ -244,10 +299,14 @@ impl NvidiaGpuController {
                     () = task_notify.notified() => break,
                 }
 
-                #[allow(clippy::cast_possible_wrap)]
-                let current_temp = device
-                    .temperature(TemperatureSensor::Gpu)
-                    .expect("Could not read temperature") as i32;
+                let Some(temp) = sensors.read(&device, &temp_key) else {
+                    warn!(
+                        "could not read temperature for sensor '{temp_key}', skipping fan speed adjustment"
+                    );
+                    continue;
+                };
+                #[allow(clippy::cast_possible_truncation)]
+                let current_temp = temp as i32;
 
                 if (last_temp - current_temp).abs() < change_threshold {
                     trace!(
@@ -942,7 +1001,7 @@ impl GpuController for NvidiaGpuController {
                                     crit_hyst: None,
                                 },
                                 primary: true,
-                                display_only: true,
+                                display_only: false,
                             },
                         );
                     }
@@ -965,7 +1024,7 @@ impl GpuController for NvidiaGpuController {
                                     crit_hyst: None,
                                 },
                                 primary: true,
-                                display_only: true,
+                                display_only: false,
                             },
                         );
                     }
@@ -1059,7 +1118,7 @@ impl GpuController for NvidiaGpuController {
                 spindown_delay_ms: fan_settings.and_then(|settings| settings.spindown_delay_ms),
                 change_threshold: fan_settings.and_then(|settings| settings.change_threshold),
                 auto_threshold: fan_settings.and_then(|settings| settings.auto_threshold),
-                temperature_key: None,
+                temperature_key: fan_settings.and_then(|settings| settings.temperature_key.clone()),
                 speed_current,
                 speed_max: None,
                 speed_min: None,
