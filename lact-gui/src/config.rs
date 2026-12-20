@@ -1,6 +1,5 @@
 use crate::app::{
-    graphs_window::stat::StatType,
-    pages::PageId,
+    pages::{PageId, graphs_page::stat::StatType},
     utils::{color_scheme::AppColorScheme, styles::AppTheme},
 };
 use serde::{Deserialize, Deserializer, Serialize};

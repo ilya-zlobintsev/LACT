@@ -1,7 +1,6 @@
+use super::super::stat::{StatType, StatsData};
 use super::PlotColorScheme;
 use super::render_thread::{RenderRequest, RenderThread};
-use crate::app::graphs_window::stat::StatType;
-use crate::app::graphs_window::stat::StatsData;
 use glib::Properties;
 use gtk::gdk::MemoryTexture;
 use gtk::{glib, pango, prelude::*, subclass::prelude::*};
@@ -111,7 +110,7 @@ impl Plot {
 }
 #[cfg(feature = "bench")]
 mod benches {
-    use crate::app::graphs_window::{
+    use crate::app::pages::graphs_page::{
         plot::{
             PlotColorScheme,
             render_thread::{RenderRequest, process_request},

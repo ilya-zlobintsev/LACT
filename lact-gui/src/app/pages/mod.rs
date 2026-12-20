@@ -1,5 +1,6 @@
 pub mod crash_page;
 pub mod displays_page;
+pub mod graphs_page;
 pub mod info_page;
 pub mod oc_page;
 pub mod process_monitor_page;
@@ -17,6 +18,7 @@ pub enum PageId {
     Software,
     Displays,
     ProcessMonitor,
+    Graphs,
     Crash,
 }
 
@@ -29,6 +31,7 @@ impl PageId {
             Self::Software => "software_page",
             Self::Displays => "displays_page",
             Self::ProcessMonitor => "process_monitor_page",
+            Self::Graphs => "graphs_page",
             Self::Crash => "crash_page",
         }
     }

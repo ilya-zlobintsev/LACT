@@ -1,6 +1,6 @@
 use crate::{
     APP_BROKER, I18N,
-    app::{graphs_window::plot::PlotColorScheme, msg::AppMsg},
+    app::{msg::AppMsg, pages::graphs_page::plot::PlotColorScheme},
 };
 use adw::prelude::*;
 use gtk::gdk;

@@ -230,7 +230,6 @@ pstates-manual-needed = To enable P-State configuration, the performance level m
 enable-pstate-config = P-State Configuration
 
 menu = Menu
-show-historical-charts = Show Graphs
 generate-debug-snapshot = Generate Debug Snapshot
 dump-vbios = Dump VBIOS
 reset-all-config = Reset All Configuration
