@@ -55,7 +55,7 @@ impl relm4::Component for ProcessMonitorPage {
                 add_css_class: css::CARD,
 
                 model.processes.view.clone() {
-                    set_show_column_separators: true,
+                    set_show_column_separators: false,
                     set_show_row_separators: true,
                     set_reorderable: false,
                 }
