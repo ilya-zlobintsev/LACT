@@ -1,7 +1,7 @@
 use adw::prelude::*;
 use gtk::{NoSelection, glib::GString};
 use relm4::{
-    ComponentParts, ComponentSender, SimpleComponent,
+    ComponentParts, ComponentSender, RelmWidgetExt, SimpleComponent,
     typed_view::list::{RelmListItem, TypedListView},
     view,
 };
@@ -34,6 +34,9 @@ impl SimpleComponent for VulkanFeaturesWindow {
 
                 #[name = "search_entry"]
                 add_top_bar = &gtk::SearchEntry {
+                    set_margin_horizontal: 10,
+                    set_margin_bottom: 10,
+
                     connect_search_changed[sender] => move |entry| {
                         sender.input(AppMsg::FilterChanged(entry.text()));
                     },
