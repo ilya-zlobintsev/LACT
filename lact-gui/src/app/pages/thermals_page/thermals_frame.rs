@@ -54,6 +54,15 @@ pub enum ThermalSetting {
     ZeroRpmTemperature,
 }
 
+const PMFW_SETTINGS: [ThermalSetting; 6] = [
+    ThermalSetting::TargetTemperature,
+    ThermalSetting::AcousticLimit,
+    ThermalSetting::AcousticTarget,
+    ThermalSetting::MinimumPwm,
+    ThermalSetting::ZeroRpm,
+    ThermalSetting::ZeroRpmTemperature,
+];
+
 pub struct ThermalsFrameSerialized {
     pub fan_control_enabled: bool,
     pub fan_control_settings: Option<FanControlSettings>,
@@ -149,9 +158,7 @@ impl relm4::Component for ThermalsFrame {
                     set_tooltip_text: Some(&fl!(I18N, "pmfw-reset-warning")),
                     add_css_class: css::DESTRUCTIVE_ACTION,
                     #[watch]
-                    set_visible: model.has_fan_speed
-                        && model.selected_mode().is_none()
-                        && model.has_pmfw_options(),
+                    set_visible: model.has_visible_pmfw_options(),
                     connect_clicked => move |_| {
                         APP_BROKER.send(AppMsg::ResetPmfw);
                     },
@@ -599,16 +606,16 @@ impl ThermalsFrame {
     }
 
     fn has_pmfw_options(&self) -> bool {
-        [
-            ThermalSetting::TargetTemperature,
-            ThermalSetting::AcousticLimit,
-            ThermalSetting::AcousticTarget,
-            ThermalSetting::MinimumPwm,
-            ThermalSetting::ZeroRpm,
-            ThermalSetting::ZeroRpmTemperature,
-        ]
-        .iter()
-        .any(|setting| self.rows.get(setting).is_some())
+        PMFW_SETTINGS
+            .iter()
+            .any(|setting| self.rows.get(setting).is_some())
+    }
+
+    fn has_visible_pmfw_options(&self) -> bool {
+        let mode = self.selected_mode();
+        PMFW_SETTINGS
+            .iter()
+            .any(|setting| self.rows.get(setting).is_some() && self.is_row_visible(*setting, mode))
     }
 
     fn insert_adjustment_row(
@@ -666,30 +673,36 @@ impl ThermalsFrame {
         }
     }
 
+    fn is_row_visible(&self, setting: ThermalSetting, mode: Option<FanControlMode>) -> bool {
+        match setting {
+            ThermalSetting::NvidiaTargetTemperature => true,
+            ThermalSetting::Mode => self.has_fan_speed,
+            ThermalSetting::TargetTemperature
+            | ThermalSetting::AcousticLimit
+            | ThermalSetting::AcousticTarget
+            | ThermalSetting::MinimumPwm => self.has_fan_speed && mode.is_none(),
+            ThermalSetting::TemperatureSensor
+            | ThermalSetting::SpindownDelay
+            | ThermalSetting::ChangeThreshold
+            | ThermalSetting::AutoThreshold => {
+                self.has_fan_speed && mode == Some(FanControlMode::Curve)
+            }
+            ThermalSetting::StaticSpeed => {
+                self.has_fan_speed && mode == Some(FanControlMode::Static)
+            }
+            ThermalSetting::ZeroRpm | ThermalSetting::ZeroRpmTemperature => {
+                self.has_fan_speed && mode != Some(FanControlMode::Static)
+            }
+        }
+    }
+
     fn update_row_visibility(&self) {
         let mode = self.selected_mode();
         for setting in self.rows.keys() {
-            let visible = match setting {
-                ThermalSetting::NvidiaTargetTemperature => true,
-                ThermalSetting::Mode => self.has_fan_speed,
-                ThermalSetting::TargetTemperature
-                | ThermalSetting::AcousticLimit
-                | ThermalSetting::AcousticTarget
-                | ThermalSetting::MinimumPwm => self.has_fan_speed && mode.is_none(),
-                ThermalSetting::TemperatureSensor
-                | ThermalSetting::SpindownDelay
-                | ThermalSetting::ChangeThreshold
-                | ThermalSetting::AutoThreshold => {
-                    self.has_fan_speed && mode == Some(FanControlMode::Curve)
-                }
-                ThermalSetting::StaticSpeed => {
-                    self.has_fan_speed && mode == Some(FanControlMode::Static)
-                }
-                ThermalSetting::ZeroRpm | ThermalSetting::ZeroRpmTemperature => {
-                    self.has_fan_speed && mode != Some(FanControlMode::Static)
-                }
-            };
-            self.rows.send(setting, SettingRowMsg::SetVisible(visible));
+            self.rows.send(
+                setting,
+                SettingRowMsg::SetVisible(self.is_row_visible(*setting, mode)),
+            );
         }
     }
 }
