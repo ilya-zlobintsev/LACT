@@ -22,7 +22,7 @@ pub enum AppMsg {
     SettingsChanged,
     ResetClocks,
     ResetPmfw,
-    ShowGraphsWindow,
+    ShowGraphsPage,
     DumpVBios,
     DebugSnapshot,
     ShowPreferencesDialog,

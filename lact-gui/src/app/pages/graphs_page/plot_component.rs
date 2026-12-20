@@ -1,7 +1,7 @@
 mod legend_entry;
 
 use super::{
-    GraphsWindowMsg,
+    GraphsPageMsg,
     plot::Plot,
     stat::{StatType, StatsData},
 };
@@ -55,7 +55,7 @@ pub enum PlotComponentMsg {
 impl relm4::factory::FactoryComponent for PlotComponent {
     type ParentWidget = gtk::Grid;
     type Input = PlotComponentMsg;
-    type Output = GraphsWindowMsg;
+    type Output = GraphsPageMsg;
     type Init = PlotComponentConfig;
     type Index = DynamicIndex;
     type CommandOutput = ();
@@ -148,7 +148,7 @@ impl relm4::factory::FactoryComponent for PlotComponent {
                         set_tooltip: &fl!(I18N, "delete-graph"),
 
                         connect_clicked[sender, index] => move |_| {
-                            sender.output(GraphsWindowMsg::RemovePlot(index.clone())).unwrap();
+                            sender.output(GraphsPageMsg::RemovePlot(index.clone())).unwrap();
                         }
                     },
                 },
@@ -193,7 +193,7 @@ impl relm4::factory::FactoryComponent for PlotComponent {
                         }
 
                         if let Ok(DynamicIndexValue(source_index)) = value.get::<DynamicIndexValue>() {
-                            sender.output(GraphsWindowMsg::SwapPlots(index.clone(), source_index)).unwrap();
+                            sender.output(GraphsPageMsg::SwapPlots(index.clone(), source_index)).unwrap();
                         }
 
                         true
@@ -256,7 +256,7 @@ impl relm4::factory::FactoryComponent for PlotComponent {
             PlotComponentMsg::UpdatedSelection => {
                 widgets.plot.set_stats(self.selected_stats());
                 sender.input(PlotComponentMsg::Redraw);
-                sender.output(GraphsWindowMsg::SaveConfig).unwrap();
+                sender.output(GraphsPageMsg::SaveConfig).unwrap();
             }
         }
         self.update_view(widgets, sender);
