@@ -2,7 +2,7 @@ pub mod plot;
 mod plot_component;
 pub mod stat;
 
-use crate::app::{APP_BROKER, components::page_section::PageSection, msg::AppMsg};
+use crate::app::{APP_BROKER, msg::AppMsg};
 use crate::{CONFIG, I18N};
 use adw::prelude::*;
 use anyhow::Context;
@@ -12,6 +12,7 @@ use plot_component::{PlotComponent, PlotComponentConfig, PlotComponentMsg};
 use relm4::{
     ComponentController, ComponentParts, ComponentSender, RelmWidgetExt,
     binding::{BoolBinding, ConnectBinding, F64Binding},
+    css,
     prelude::{DynamicIndex, FactoryVecDeque},
 };
 use relm4_components::save_dialog::{
@@ -61,90 +62,79 @@ impl relm4::Component for GraphsPage {
     type CommandOutput = ();
 
     view! {
+        #[root]
         gtk::Box {
             set_orientation: gtk::Orientation::Vertical,
-            set_spacing: 15,
-            set_margin_all: 15,
-            set_margin_top: 20,
+            set_margin_all: 10,
 
-            PageSection {
-                set_name: fl!(I18N, "historical-data-title"),
-                set_hide_visible_container: true,
-
-                append_header = &gtk::Box {
+            gtk::Revealer {
+                #[watch]
+                set_reveal_child: model.edit_mode.value(),
+                gtk::Box {
+                    set_orientation: gtk::Orientation::Horizontal,
                     set_spacing: 10,
-                    set_hexpand: true,
+                    set_margin_bottom: 10,
                     set_halign: gtk::Align::End,
 
-                    append = &gtk::ToggleButton {
-                        set_label: &fl!(I18N, "edit-graphs"),
-                        bind: &model.edit_mode,
-                        connect_active_notify => GraphsPageMsg::NotifyEditing,
+                    gtk::Label {
+                        set_label: &fl!(I18N, "graphs-per-row"),
                     },
 
-                    append = &gtk::Button {
-                        set_label: &fl!(I18N, "export-csv"),
-                        connect_clicked => GraphsPageMsg::ExportData,
-                    },
-                },
-
-                append_child = &gtk::Box {
-                    set_orientation: gtk::Orientation::Vertical,
-
-                    append = &gtk::Revealer {
-                        #[watch]
-                        set_reveal_child: model.edit_mode.value(),
-                        gtk::Box {
-                            set_orientation: gtk::Orientation::Horizontal,
-                            set_spacing: 10,
-                            set_margin_bottom: 10,
-                            set_halign: gtk::Align::End,
-
-                            gtk::Label {
-                                set_label: &fl!(I18N, "graphs-per-row"),
-                            },
-
-                            gtk::SpinButton {
-                                set_numeric: true,
-                                set_snap_to_ticks: true,
-                                set_range: (1.0, 5.0),
-                                set_increments: (1.0, 1.0),
-                                bind: &model.plots_per_row,
-                                connect_value_notify => GraphsPageMsg::NotifyPlotsPerRow,
-                            },
-
-                            gtk::Label {
-                                set_label: &fl!(I18N, "time-period-seconds"),
-                            },
-
-                            gtk::SpinButton {
-                                set_adjustment: &model.time_period_seconds_adj,
-                                connect_value_notify => GraphsPageMsg::NotifyPlotsPerRow,
-                            },
-
-                            gtk::Button {
-                                set_label: &fl!(I18N, "default-button"),
-                                set_tooltip: &fl!(I18N, "reset-all-graphs-tooltip"),
-                                add_css_class: "destructive-action",
-                                connect_clicked => GraphsPageMsg::SetConfig(default_plots()),
-                            },
-
-                            gtk::Button {
-                                set_icon_name: "list-add-symbolic",
-                                connect_clicked => GraphsPageMsg::AddPlot,
-                                set_tooltip: &fl!(I18N, "add-graph"),
-                            },
-                        }
+                    gtk::SpinButton {
+                        set_numeric: true,
+                        set_snap_to_ticks: true,
+                        set_range: (1.0, 5.0),
+                        set_increments: (1.0, 1.0),
+                        bind: &model.plots_per_row,
+                        connect_value_notify => GraphsPageMsg::NotifyPlotsPerRow,
                     },
 
-                    append = model.plots.widget() {
-                        set_row_spacing: 10,
-                        set_column_spacing: 10,
-                        set_column_homogeneous: true,
+                    gtk::Label {
+                        set_label: &fl!(I18N, "time-period-seconds"),
                     },
-                },
+
+                    gtk::SpinButton {
+                        set_adjustment: &model.time_period_seconds_adj,
+                        connect_value_notify => GraphsPageMsg::NotifyPlotsPerRow,
+                    },
+
+                    gtk::Button {
+                        set_label: &fl!(I18N, "default-button"),
+                        set_tooltip: &fl!(I18N, "reset-all-graphs-tooltip"),
+                        add_css_class: css::DESTRUCTIVE_ACTION,
+                        connect_clicked => GraphsPageMsg::SetConfig(default_plots()),
+                    },
+
+                    gtk::Button {
+                        set_icon_name: "list-add-symbolic",
+                        connect_clicked => GraphsPageMsg::AddPlot,
+                        set_tooltip: &fl!(I18N, "add-graph"),
+                    },
+                }
             },
-        }
+
+            model.plots.widget() {
+                set_row_spacing: 10,
+                set_column_spacing: 10,
+                set_column_homogeneous: true,
+            },
+        },
+
+        #[name = "header_actions"]
+        gtk::Box {
+            set_spacing: 6,
+
+            gtk::ToggleButton {
+                set_label: &fl!(I18N, "edit-graphs"),
+                bind: &model.edit_mode,
+                connect_active_notify => GraphsPageMsg::NotifyEditing,
+            },
+
+            gtk::Button {
+                set_label: &fl!(I18N, "export-csv"),
+                connect_clicked => GraphsPageMsg::ExportData,
+            },
+        },
     }
 
     fn init(

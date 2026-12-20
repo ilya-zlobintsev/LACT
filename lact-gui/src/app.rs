@@ -51,7 +51,7 @@ use lact_schema::{
     request::{ConfirmCommand, ProfileBase, SetClocksCommand},
 };
 use msg::AppMsg;
-use page_navigation::{PageNavigation, PageNavigationInit, PageNavigationMsg};
+use page_navigation::{PageEntry, PageNavigation, PageNavigationInit, PageNavigationMsg};
 use pages::{
     PageId, PageUpdate,
     crash_page::CrashPage,
@@ -254,6 +254,8 @@ impl AsyncComponent for AppModel {
                                         set_menu_model: Some(&app_menu),
                                         add_binding: (&model.ui_sensitive, "sensitive"),
                                     },
+
+                                    pack_end = &model.page_navigation.widgets().header_stack.clone(),
                                 },
 
                                 add_top_bar = &adw::Banner {
@@ -407,41 +409,43 @@ impl AsyncComponent for AppModel {
         let ui_sensitive = BoolBinding::new(false);
         let page_navigation = PageNavigation::detach(PageNavigationInit {
             pages: vec![
-                (
+                PageEntry::new(
                     PageId::Info,
                     fl!(I18N, "info-page"),
                     info_page.widget().clone().upcast(),
                 ),
-                (
+                PageEntry::new(
                     PageId::Oc,
                     fl!(I18N, "oc-page"),
                     oc_page.widget().clone().upcast(),
                 ),
-                (
+                PageEntry::new(
                     PageId::Thermals,
                     fl!(I18N, "thermals-page"),
                     thermals_page.widget().clone().upcast(),
                 ),
-                (
+                PageEntry::new(
                     PageId::Software,
                     fl!(I18N, "software-page"),
                     software_page.widget().clone().upcast(),
                 ),
-                (
+                PageEntry::new(
                     PageId::Displays,
                     fl!(I18N, "displays-page"),
                     displays_page.widget().clone().upcast(),
                 ),
-                (
+                PageEntry::new(
                     PageId::ProcessMonitor,
                     fl!(I18N, "process-monitor-page"),
                     process_monitor_page.widget().clone().upcast(),
                 ),
-                (
-                    PageId::Graphs,
-                    fl!(I18N, "historical-data-title"),
-                    graphs_page.widget().clone().upcast(),
-                ),
+                PageEntry {
+                    id: PageId::Graphs,
+                    title: fl!(I18N, "historical-data-title"),
+                    content: graphs_page.widget().clone().upcast(),
+                    header_end: Some(graphs_page.widgets().header_actions.clone().upcast()),
+                    clamped: false,
+                },
             ],
             parent: root.clone(),
             sensitive: ui_sensitive.clone(),
@@ -828,9 +832,8 @@ impl AppModel {
             }
             AppMsg::ShowGraphsPage => {
                 if widgets.sidebar_view.is_sensitive() && self.ui_sensitive.value() {
-                    widgets
-                        .root_stack
-                        .set_visible_child_name(PageId::Graphs.as_str());
+                    self.page_navigation
+                        .emit(PageNavigationMsg::Show(PageId::Graphs));
                 }
             }
             AppMsg::DumpVBios => {

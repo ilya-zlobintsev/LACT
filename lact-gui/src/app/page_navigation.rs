@@ -1,3 +1,4 @@
+pub use super::detachable_page::PageEntry;
 use super::{
     detachable_page::{DetachablePage, DetachablePageInit, DetachablePageMsg},
     pages::PageId,
@@ -11,7 +12,7 @@ pub struct PageNavigation {
 }
 
 pub struct PageNavigationInit {
-    pub pages: Vec<(PageId, String, gtk::Widget)>,
+    pub pages: Vec<PageEntry>,
     pub parent: adw::ApplicationWindow,
     pub sensitive: BoolBinding,
 }
@@ -19,6 +20,7 @@ pub struct PageNavigationInit {
 #[derive(Debug)]
 pub enum PageNavigationMsg {
     Select(usize),
+    Show(PageId),
     SyncSelection,
     CloseWindows,
 }
@@ -44,8 +46,15 @@ impl relm4::Component for PageNavigation {
 
         #[name = "stack"]
         gtk::Stack {
+            set_hhomogeneous: false,
             set_vhomogeneous: false,
             connect_visible_child_name_notify => PageNavigationMsg::SyncSelection,
+        },
+
+        #[name = "header_stack"]
+        gtk::Stack {
+            set_hhomogeneous: false,
+            set_vhomogeneous: false,
         },
     }
 
@@ -57,11 +66,9 @@ impl relm4::Component for PageNavigation {
         let pages = init
             .pages
             .into_iter()
-            .map(|(id, title, content)| {
+            .map(|page| {
                 DetachablePage::detach(DetachablePageInit {
-                    id,
-                    title,
-                    content,
+                    page,
                     parent: init.parent.clone(),
                     sensitive: init.sensitive.clone(),
                 })
@@ -72,11 +79,13 @@ impl relm4::Component for PageNavigation {
 
         for page in &model.pages {
             root.append(&page.widgets().row);
-            widgets.stack.add_titled(
-                page.widget(),
-                Some(page.model().init.id.as_str()),
-                &page.model().init.title,
-            );
+            let id = page.model().init.page.id.as_str();
+            widgets
+                .stack
+                .add_titled(page.widget(), Some(id), &page.model().init.page.title);
+            widgets
+                .header_stack
+                .add_named(&page.widgets().header_slot, Some(id));
         }
 
         ComponentParts { model, widgets }
@@ -93,13 +102,31 @@ impl relm4::Component for PageNavigation {
             PageNavigationMsg::Select(index) => {
                 widgets
                     .stack
-                    .set_visible_child_name(self.pages[index].model().init.id.as_str());
+                    .set_visible_child_name(self.pages[index].model().init.page.id.as_str());
+            }
+            PageNavigationMsg::Show(id) => {
+                if let Some(page) = self
+                    .pages
+                    .iter()
+                    .find(|page| page.model().init.page.id == id)
+                    && page.model().is_detached()
+                {
+                    page.emit(DetachablePageMsg::Detach);
+                } else {
+                    widgets.stack.set_visible_child_name(id.as_str());
+                }
             }
             PageNavigationMsg::SyncSelection => {
+                let visible_name = widgets.stack.visible_child_name();
                 let index = self.pages.iter().position(|page| {
-                    Some(page.model().init.id.as_str())
-                        == widgets.stack.visible_child_name().as_deref()
+                    Some(page.model().init.page.id.as_str()) == visible_name.as_deref()
                 });
+                if let Some(name) = visible_name.as_deref().filter(|_| index.is_some()) {
+                    widgets.header_stack.set_visible_child_name(name);
+                    widgets.header_stack.set_visible(true);
+                } else {
+                    widgets.header_stack.set_visible(false);
+                }
                 root.block_signal(&widgets.selection_signal);
                 root.select_row(
                     index
