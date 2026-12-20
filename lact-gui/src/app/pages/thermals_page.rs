@@ -23,7 +23,7 @@ pub struct ThermalsPage {
     stats_section: relm4::Controller<GpuStatsSection>,
     thermals_frame: relm4::Controller<ThermalsFrame>,
     fan_curve_editor: relm4::Controller<FanCurveEditor>,
-    has_pmfw: bool,
+    hw_based_curve: bool,
 }
 
 #[derive(Debug)]
@@ -69,7 +69,7 @@ impl relm4::Component for ThermalsPage {
             thermals_frame: ThermalsFrame::launch_default()
                 .forward(sender.input_sender(), |msg| msg),
             fan_curve_editor: FanCurveEditor::detach(settings_changed),
-            has_pmfw: false,
+            hw_based_curve: false,
         };
         let widgets = view_output!();
 
@@ -86,7 +86,7 @@ impl relm4::Component for ThermalsPage {
         match msg {
             ThermalsPageMsg::Update { update, initial } => match update {
                 PageUpdate::Info(info) => {
-                    self.has_pmfw = info.flags.contains(&DeviceFlag::HasPmfw);
+                    self.hw_based_curve = info.flags.contains(&DeviceFlag::HasPmfw);
                     self.stats_section
                         .emit(GpuStatsSectionMsg::Info(info.clone()));
                     self.thermals_frame.emit(ThermalsFrameMsg::Info(info));
@@ -103,7 +103,7 @@ impl relm4::Component for ThermalsPage {
                         self.fan_curve_editor
                             .emit(FanCurveEditorMsg::Setup(FanCurveSetup {
                                 curve: stats.fan.curve.clone().unwrap_or_else(default_fan_curve),
-                                hw_based: self.has_pmfw,
+                                hw_based: self.hw_based_curve,
                                 speed_range: stats
                                     .fan
                                     .pwm_min

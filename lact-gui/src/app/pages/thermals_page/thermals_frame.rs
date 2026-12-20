@@ -87,7 +87,7 @@ pub struct ThermalsFrame {
     temp_keys: Vec<TemperatureKey>,
     custom_control_supported: bool,
     has_fan_speed: bool,
-    has_pmfw: bool,
+    hw_based_curve: bool,
     has_auto_threshold: bool,
     has_nvidia_target_temp_default: bool,
 }
@@ -178,7 +178,7 @@ impl relm4::Component for ThermalsFrame {
             temp_keys: Vec::new(),
             custom_control_supported: false,
             has_fan_speed: false,
-            has_pmfw: false,
+            hw_based_curve: false,
             has_auto_threshold: false,
             has_nvidia_target_temp_default: false,
         };
@@ -198,7 +198,7 @@ impl relm4::Component for ThermalsFrame {
             ThermalsFrameMsg::Info(info) => {
                 self.custom_control_supported =
                     info.flags.contains(&DeviceFlag::ConfigurableFanControl);
-                self.has_pmfw = info.flags.contains(&DeviceFlag::HasPmfw);
+                self.hw_based_curve = info.flags.contains(&DeviceFlag::HasPmfw);
                 self.has_auto_threshold = info.flags.contains(&DeviceFlag::AutoFanThreshold);
             }
             ThermalsFrameMsg::Stats { stats, initial } => {
@@ -281,7 +281,7 @@ impl relm4::Component for ThermalsFrame {
                         .collect();
                     self.temp_keys.sort();
 
-                    if !self.has_pmfw && self.temp_keys.len() > 1 {
+                    if !self.hw_based_curve && self.temp_keys.len() > 1 {
                         self.rows.insert(
                             ThermalSetting::TemperatureSensor,
                             SettingRowInit {
@@ -315,7 +315,7 @@ impl relm4::Component for ThermalsFrame {
                     }
 
                     let is_curve_active = selected_mode == Some(FanControlMode::Curve);
-                    if !self.has_pmfw {
+                    if !self.hw_based_curve {
                         self.insert_adjustment_row(
                             ThermalSetting::SpindownDelay,
                             fl!(I18N, "spindown-delay"),
@@ -493,7 +493,7 @@ impl ThermalsFrame {
                         .get(&ThermalSetting::TemperatureSensor)
                         .and_then(|row| row.get_value().as_selected())
                         .and_then(|index| self.temp_keys.get(index as usize).cloned()),
-                    interval_ms: (!self.has_pmfw)
+                    interval_ms: (!self.hw_based_curve)
                         .then(|| {
                             stored_config
                                 .fan_control_settings
