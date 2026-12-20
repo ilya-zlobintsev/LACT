@@ -476,7 +476,7 @@ expression: device_info
         "zero_rpm_enable": true
       },
       "pwm_current": 117,
-      "pwm_max": 254,
+      "pwm_max": 255,
       "pwm_min": 38,
       "speed_current": 1944,
       "speed_max": 6000,

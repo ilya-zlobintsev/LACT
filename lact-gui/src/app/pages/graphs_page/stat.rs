@@ -75,10 +75,7 @@ impl StatsData {
             (StatType::PowerCap, stats.power.cap_current),
             (
                 StatType::FanPwm,
-                stats
-                    .fan
-                    .pwm_current
-                    .map(|val| (val as f64) / u8::MAX as f64 * 100.0),
+                stats.fan.pwm_current.map(|val| f64::from(val) * 100.0),
             ),
             (
                 StatType::FanRpm,
