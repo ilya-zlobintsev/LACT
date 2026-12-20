@@ -41,7 +41,10 @@ use crate::{
 };
 use adw::prelude::*;
 use anyhow::{Context, anyhow};
-use gtk::glib::{self, ControlFlow, clone};
+use gtk::{
+    gio,
+    glib::{self, ControlFlow, clone},
+};
 use i18n_embed_fl::fl;
 use lact_client::{ConnectionStatusMsg, DaemonClient};
 use lact_schema::{
@@ -63,12 +66,12 @@ use pages::{
 use relm4::{
     AsyncComponentSender, Component, ComponentController, MessageBroker, RelmObjectExt,
     RelmWidgetExt,
-    actions::{AccelsPlus, ActionGroupName, RelmAction, RelmActionGroup},
+    actions::{AccelsPlus, ActionGroupName, ActionName as _, RelmAction, RelmActionGroup},
     binding::{Binding as _, BoolBinding},
     component::AsyncController,
     css,
     loading_widgets::LoadingWidgets,
-    new_action_group, new_stateless_action,
+    new_action_group, new_stateful_action, new_stateless_action,
     prelude::{AsyncComponent, AsyncComponentParts},
     tokio::{self, time::sleep},
     view,
@@ -470,13 +473,19 @@ impl AsyncComponent for AppModel {
         // action group and actions are declared at the bottom of the file
         let mut actions = RelmActionGroup::<AppActionGroup>::new();
         setup_actions! {
-            (actions, HistoricalGraphsAction, APP_BROKER.send(AppMsg::ShowGraphsPage)),
             (actions, GenerateDebugSnapshotAction, APP_BROKER.send(AppMsg::DebugSnapshot)),
             (actions, PreferencesAction, APP_BROKER.send(AppMsg::ShowPreferencesDialog)),
             (actions, ServiceSetupAction, APP_BROKER.send(AppMsg::ShowServiceSetupDialog)),
             (actions, AboutAction, APP_BROKER.send(AppMsg::ShowAboutDialog)),
             (actions, QuitAction, APP_BROKER.send(AppMsg::Quit)),
         }
+
+        let select_page_action =
+            RelmAction::<SelectPageAction>::new_with_target_value(|_, page_id| {
+                APP_BROKER.send(AppMsg::SelectPage(page_id))
+            });
+        actions.add_action(select_page_action);
+
         // this action is enabled/disabled conditionally in [Self::update_gpu_data_full]
         // when the device flags are set, only if the device contains the DumpableVBios flag
         let dump_vbios_action = {
@@ -489,8 +498,16 @@ impl AsyncComponent for AppModel {
             gio_action
         };
         application.set_accelerators_for_action::<PreferencesAction>(&["<Control>comma"]);
-        application.set_accelerators_for_action::<HistoricalGraphsAction>(&["<Control>g"]);
         application.set_accelerators_for_action::<QuitAction>(&["<Control>q"]);
+
+        for (i, page_id) in (PageId::NAVIGATABLE).iter().enumerate() {
+            let name = gio::Action::print_detailed_name(
+                &SelectPageAction::action_name(),
+                Some(&page_id.to_variant()),
+            );
+            application.set_accels_for_action(&name, &[&format!("<Control>{}", i + 1)]);
+        }
+
         root.insert_action_group(AppActionGroup::NAME, Some(&actions.into_action_group()));
 
         let mut model = AppModel {
@@ -826,10 +843,9 @@ impl AppModel {
                     .await?;
                 sender.input(AppMsg::ReloadData { full: false });
             }
-            AppMsg::ShowGraphsPage => {
+            AppMsg::SelectPage(page_id) => {
                 if widgets.sidebar_view.is_sensitive() && self.ui_sensitive.value() {
-                    self.page_navigation
-                        .emit(PageNavigationMsg::Show(PageId::Graphs));
+                    self.page_navigation.emit(PageNavigationMsg::Show(page_id));
                 }
             }
             AppMsg::DumpVBios => {
@@ -1521,10 +1537,10 @@ async fn create_embedded_connection() -> anyhow::Result<DaemonClient> {
 }
 
 new_action_group!(pub AppActionGroup, "app");
-new_stateless_action!(pub HistoricalGraphsAction, AppActionGroup, "show-historical-graphs");
 new_stateless_action!(pub GenerateDebugSnapshotAction, AppActionGroup, "generate-debug-snapshot");
 new_stateless_action!(pub DumpVBiosAction, AppActionGroup, "dump-vbios");
 new_stateless_action!(pub ServiceSetupAction, AppActionGroup, "service-setup");
 new_stateless_action!(pub PreferencesAction, AppActionGroup, "preferences");
 new_stateless_action!(pub AboutAction, AppActionGroup, "about");
+new_stateful_action!(pub SelectPageAction, AppActionGroup, "select-page", PageId, ());
 new_stateless_action!(pub QuitAction, AppActionGroup, "quit");

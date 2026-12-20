@@ -7,10 +7,11 @@ pub mod process_monitor_page;
 pub mod software_page;
 pub mod thermals_page;
 
+use gtk::glib;
 use lact_schema::{DeviceInfo, DeviceStats};
 use std::sync::Arc;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, glib::Variant)]
 pub enum PageId {
     Info,
     Oc,
@@ -23,6 +24,16 @@ pub enum PageId {
 }
 
 impl PageId {
+    pub const NAVIGATABLE: &[Self] = &[
+        Self::Info,
+        Self::Oc,
+        Self::Thermals,
+        Self::Software,
+        Self::Displays,
+        Self::ProcessMonitor,
+        Self::Graphs,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Info => "info_page",
