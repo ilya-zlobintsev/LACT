@@ -2,7 +2,6 @@ mod about_dialog;
 pub(crate) mod components;
 mod detachable_page;
 mod gpu_selector;
-pub mod graphs_window;
 mod info_dialog;
 pub(crate) mod msg;
 mod overdrive_dialog;
@@ -24,6 +23,7 @@ use crate::{
         overdrive_dialog::{OverdriveDialog, OverdriveDialogMsg},
         pages::{
             displays_page::DisplaysPage,
+            graphs_page::{GraphsPage, GraphsPageMsg},
             process_monitor_page::{ProcessMonitorPage, ProcessMonitorPageMsg},
         },
         preferences_dialog::{PreferencesDialog, PreferencesDialogMsg},
@@ -41,7 +41,6 @@ use crate::{
 };
 use adw::prelude::*;
 use anyhow::{Context, anyhow};
-use graphs_window::{GraphsWindow, GraphsWindowMsg};
 use gtk::glib::{self, ControlFlow, clone};
 use i18n_embed_fl::fl;
 use lact_client::{ConnectionStatusMsg, DaemonClient};
@@ -104,7 +103,6 @@ macro_rules! setup_actions {
 
 pub struct AppModel {
     daemon_client: DaemonClient,
-    graphs_window: relm4::Controller<GraphsWindow>,
     overdrive_dialog: relm4::Controller<OverdriveDialog>,
     preferences_dialog: relm4::Controller<PreferencesDialog>,
     about_dialog: relm4::Controller<AboutDialog>,
@@ -119,6 +117,7 @@ pub struct AppModel {
     software_page: relm4::Controller<SoftwarePage>,
     displays_page: relm4::Controller<DisplaysPage>,
     process_monitor_page: relm4::Controller<ProcessMonitorPage>,
+    graphs_page: relm4::Controller<GraphsPage>,
     crash_page: relm4::Controller<CrashPage>,
     page_navigation: relm4::Controller<PageNavigation>,
     service_setup_dialog: Option<AsyncController<ServiceSetupDialog>>,
@@ -253,12 +252,6 @@ impl AsyncComponent for AppModel {
                                         set_icon_name: "open-menu-symbolic",
                                         set_tooltip_text: Some(&fl!(I18N, "menu")),
                                         set_menu_model: Some(&app_menu),
-                                        add_binding: (&model.ui_sensitive, "sensitive"),
-                                    },
-
-                                    pack_end = &gtk::Button {
-                                        set_label: &fl!(I18N, "show-historical-charts"),
-                                        connect_clicked => move |_| APP_BROKER.send(AppMsg::ShowGraphsWindow),
                                         add_binding: (&model.ui_sensitive, "sensitive"),
                                     },
                                 },
@@ -404,6 +397,7 @@ impl AsyncComponent for AppModel {
         let thermals_page = ThermalsPage::detach_default();
         let displays_page = DisplaysPage::detach_default();
         let process_monitor_page = ProcessMonitorPage::detach_default();
+        let graphs_page = GraphsPage::detach_default();
 
         let oc_page =
             OcPage::launch(settings_changed.clone()).forward(sender.input_sender(), |msg| msg);
@@ -443,6 +437,11 @@ impl AsyncComponent for AppModel {
                     fl!(I18N, "process-monitor-page"),
                     process_monitor_page.widget().clone().upcast(),
                 ),
+                (
+                    PageId::Graphs,
+                    fl!(I18N, "historical-data-title"),
+                    graphs_page.widget().clone().upcast(),
+                ),
             ],
             parent: root.clone(),
             sensitive: ui_sensitive.clone(),
@@ -460,8 +459,6 @@ impl AsyncComponent for AppModel {
         let info_dialog =
             InfoDialog::launch(root.clone()).forward(sender.input_sender(), |msg| msg);
 
-        let graphs_window = GraphsWindow::detach_default();
-
         let gpu_selector = GpuSelector::builder()
             .launch((devices, initial_gpu_id.clone()))
             .forward(sender.input_sender(), AppMsg::SelectGpu);
@@ -473,7 +470,7 @@ impl AsyncComponent for AppModel {
         // action group and actions are declared at the bottom of the file
         let mut actions = RelmActionGroup::<AppActionGroup>::new();
         setup_actions! {
-            (actions, HistoricalGraphsAction, APP_BROKER.send(AppMsg::ShowGraphsWindow)),
+            (actions, HistoricalGraphsAction, APP_BROKER.send(AppMsg::ShowGraphsPage)),
             (actions, GenerateDebugSnapshotAction, APP_BROKER.send(AppMsg::DebugSnapshot)),
             (actions, PreferencesAction, APP_BROKER.send(AppMsg::ShowPreferencesDialog)),
             (actions, ServiceSetupAction, APP_BROKER.send(AppMsg::ShowServiceSetupDialog)),
@@ -498,7 +495,6 @@ impl AsyncComponent for AppModel {
 
         let mut model = AppModel {
             daemon_client,
-            graphs_window,
             overdrive_dialog,
             preferences_dialog,
             about_dialog,
@@ -510,6 +506,7 @@ impl AsyncComponent for AppModel {
             crash_page,
             displays_page,
             process_monitor_page,
+            graphs_page,
             page_navigation,
             gpu_selector,
             profile_selector,
@@ -796,7 +793,7 @@ impl AppModel {
                     update: update.clone(),
                     initial: false,
                 });
-                self.graphs_window.emit(GraphsWindowMsg::Stats {
+                self.graphs_page.emit(GraphsPageMsg::Stats {
                     stats,
                     selected_gpu_id: None,
                 });
@@ -829,8 +826,12 @@ impl AppModel {
                     .await?;
                 sender.input(AppMsg::ReloadData { full: false });
             }
-            AppMsg::ShowGraphsWindow => {
-                self.graphs_window.emit(GraphsWindowMsg::Show);
+            AppMsg::ShowGraphsPage => {
+                if widgets.sidebar_view.is_sensitive() && self.ui_sensitive.value() {
+                    widgets
+                        .root_stack
+                        .set_visible_child_name(PageId::Graphs.as_str());
+                }
             }
             AppMsg::DumpVBios => {
                 self.dump_vbios(Self::get_selected_gpu_id()?, root, sender.clone())
@@ -1099,8 +1100,8 @@ impl AppModel {
             .as_ref()
             .map(|info| info.vram_clock_ratio)
             .unwrap_or(1.0);
-        self.graphs_window
-            .emit(GraphsWindowMsg::VramClockRatio(vram_clock_ratio));
+        self.graphs_page
+            .emit(GraphsPageMsg::VramClockRatio(vram_clock_ratio));
 
         let displays_info = self
             .daemon_client
@@ -1114,7 +1115,7 @@ impl AppModel {
 
         let stats = self.update_gpu_data(gpu_id.clone(), sender).await?;
 
-        self.graphs_window.emit(GraphsWindowMsg::Stats {
+        self.graphs_page.emit(GraphsPageMsg::Stats {
             stats,
             selected_gpu_id: Some(gpu_id),
         });

@@ -2,10 +2,10 @@ pub mod plot;
 mod plot_component;
 pub mod stat;
 
-use crate::app::{APP_BROKER, msg::AppMsg};
+use crate::app::{APP_BROKER, components::page_section::PageSection, msg::AppMsg};
 use crate::{CONFIG, I18N};
+use adw::prelude::*;
 use anyhow::Context;
-use gtk::prelude::*;
 use i18n_embed_fl::fl;
 use lact_schema::DeviceStats;
 use plot_component::{PlotComponent, PlotComponentConfig, PlotComponentMsg};
@@ -25,7 +25,7 @@ use std::{
     sync::{Arc, RwLock},
 };
 
-pub struct GraphsWindow {
+pub struct GraphsPage {
     time_period_seconds_adj: gtk::Adjustment,
     gpu_id: Option<String>,
     edit_mode: BoolBinding,
@@ -36,7 +36,7 @@ pub struct GraphsWindow {
 }
 
 #[derive(Debug)]
-pub enum GraphsWindowMsg {
+pub enum GraphsPageMsg {
     Stats {
         stats: Arc<DeviceStats>,
         /// Fill for initial message
@@ -50,98 +50,97 @@ pub enum GraphsWindowMsg {
     AddPlot,
     SetConfig(Vec<Vec<StatType>>),
     SaveConfig,
-    Show,
     ExportData,
 }
 
 #[relm4::component(pub)]
-impl relm4::Component for GraphsWindow {
+impl relm4::Component for GraphsPage {
     type Init = ();
-    type Input = GraphsWindowMsg;
+    type Input = GraphsPageMsg;
     type Output = ();
     type CommandOutput = ();
 
     view! {
-        adw::Window {
-            set_default_height: 700,
-            set_default_width: 1200,
-            set_title: Some(&fl!(I18N, "historical-data-title")),
-            set_hide_on_close: true,
+        gtk::Box {
+            set_orientation: gtk::Orientation::Vertical,
+            set_spacing: 15,
+            set_margin_all: 15,
+            set_margin_top: 20,
 
-            adw::ToolbarView {
-                add_top_bar = &adw::HeaderBar {
-                    pack_end = &gtk::Button {
-                        set_label: &fl!(I18N, "export-csv"),
-                        connect_clicked => GraphsWindowMsg::ExportData,
-                    },
+            PageSection {
+                set_name: fl!(I18N, "historical-data-title"),
+                set_hide_visible_container: true,
 
-                    pack_end = &gtk::ToggleButton {
+                append_header = &gtk::Box {
+                    set_spacing: 10,
+                    set_hexpand: true,
+                    set_halign: gtk::Align::End,
+
+                    append = &gtk::ToggleButton {
                         set_label: &fl!(I18N, "edit-graphs"),
                         bind: &model.edit_mode,
-                        connect_active_notify => GraphsWindowMsg::NotifyEditing,
+                        connect_active_notify => GraphsPageMsg::NotifyEditing,
+                    },
+
+                    append = &gtk::Button {
+                        set_label: &fl!(I18N, "export-csv"),
+                        connect_clicked => GraphsPageMsg::ExportData,
                     },
                 },
 
-                add_top_bar = &gtk::Revealer {
-                    #[watch]
-                    set_reveal_child: model.edit_mode.value(),
-                    gtk::Box {
-                        set_orientation: gtk::Orientation::Horizontal,
-                        set_spacing: 10,
-                        set_margin_horizontal: 10,
-                        set_margin_top: 5,
-                        set_halign: gtk::Align::End,
+                append_child = &gtk::Box {
+                    set_orientation: gtk::Orientation::Vertical,
 
-                        gtk::Label {
-                            set_label: &fl!(I18N, "graphs-per-row"),
-                        },
+                    append = &gtk::Revealer {
+                        #[watch]
+                        set_reveal_child: model.edit_mode.value(),
+                        gtk::Box {
+                            set_orientation: gtk::Orientation::Horizontal,
+                            set_spacing: 10,
+                            set_margin_bottom: 10,
+                            set_halign: gtk::Align::End,
 
-                        gtk::SpinButton {
-                            set_numeric: true,
-                            set_snap_to_ticks: true,
-                            set_range: (1.0, 5.0),
-                            set_increments: (1.0, 1.0),
-                            bind: &model.plots_per_row,
-                            connect_value_notify => GraphsWindowMsg::NotifyPlotsPerRow,
-                        },
+                            gtk::Label {
+                                set_label: &fl!(I18N, "graphs-per-row"),
+                            },
 
-                        gtk::Label {
-                            set_label: &fl!(I18N, "time-period-seconds"),
-                        },
+                            gtk::SpinButton {
+                                set_numeric: true,
+                                set_snap_to_ticks: true,
+                                set_range: (1.0, 5.0),
+                                set_increments: (1.0, 1.0),
+                                bind: &model.plots_per_row,
+                                connect_value_notify => GraphsPageMsg::NotifyPlotsPerRow,
+                            },
 
-                        gtk::SpinButton {
-                            set_adjustment: &model.time_period_seconds_adj,
-                            connect_value_notify => GraphsWindowMsg::NotifyPlotsPerRow,
-                        },
+                            gtk::Label {
+                                set_label: &fl!(I18N, "time-period-seconds"),
+                            },
 
-                        gtk::Button {
-                            set_label: &fl!(I18N, "default-button"),
-                            set_tooltip: &fl!(I18N, "reset-all-graphs-tooltip"),
-                            add_css_class: "destructive-action",
-                            connect_clicked => GraphsWindowMsg::SetConfig(default_plots()),
-                        },
+                            gtk::SpinButton {
+                                set_adjustment: &model.time_period_seconds_adj,
+                                connect_value_notify => GraphsPageMsg::NotifyPlotsPerRow,
+                            },
 
-                        gtk::Button {
-                            set_icon_name: "list-add-symbolic",
-                            connect_clicked => GraphsWindowMsg::AddPlot,
-                            set_tooltip: &fl!(I18N, "add-graph"),
-                        },
-                    }
-                },
+                            gtk::Button {
+                                set_label: &fl!(I18N, "default-button"),
+                                set_tooltip: &fl!(I18N, "reset-all-graphs-tooltip"),
+                                add_css_class: "destructive-action",
+                                connect_clicked => GraphsPageMsg::SetConfig(default_plots()),
+                            },
 
-                #[wrap(Some)]
-                set_content = &gtk::ScrolledWindow {
-                    gtk::Box {
-                        set_orientation: gtk::Orientation::Vertical,
-                        set_spacing: 5,
+                            gtk::Button {
+                                set_icon_name: "list-add-symbolic",
+                                connect_clicked => GraphsPageMsg::AddPlot,
+                                set_tooltip: &fl!(I18N, "add-graph"),
+                            },
+                        }
+                    },
 
-                        append = model.plots.widget() {
-                            set_margin_all: 10,
-                            set_margin_top: 7,
-                            set_row_spacing: 10,
-                            set_column_spacing: 10,
-                            set_column_homogeneous: true,
-                        },
+                    append = model.plots.widget() {
+                        set_row_spacing: 10,
+                        set_column_spacing: 10,
+                        set_column_homogeneous: true,
                     },
                 },
             },
@@ -192,17 +191,13 @@ impl relm4::Component for GraphsWindow {
         widgets: &mut Self::Widgets,
         msg: Self::Input,
         sender: ComponentSender<Self>,
-        root: &Self::Root,
+        _root: &Self::Root,
     ) {
         match msg {
-            GraphsWindowMsg::Show => {
-                root.set_visible(true);
-                self.update_plots_layout();
-            }
-            GraphsWindowMsg::VramClockRatio(ratio) => {
+            GraphsPageMsg::VramClockRatio(ratio) => {
                 self.vram_clock_ratio = ratio;
             }
-            GraphsWindowMsg::Stats {
+            GraphsPageMsg::Stats {
                 stats,
                 selected_gpu_id,
             } => {
@@ -218,7 +213,7 @@ impl relm4::Component for GraphsWindow {
                         .unwrap_or_else(default_plots);
 
                     self.gpu_id = Some(selected_gpu_id);
-                    sender.input(GraphsWindowMsg::SetConfig(plots_config));
+                    sender.input(GraphsPageMsg::SetConfig(plots_config));
                 }
 
                 let mut data = self.stats_data.write().unwrap();
@@ -227,7 +222,7 @@ impl relm4::Component for GraphsWindow {
                 let time_period_seconds = self.time_period_seconds_adj.value() as i64;
                 data.trim(time_period_seconds);
             }
-            GraphsWindowMsg::SetConfig(configured_plots) => {
+            GraphsPageMsg::SetConfig(configured_plots) => {
                 let mut plots = self.plots.guard();
                 plots.clear();
 
@@ -241,18 +236,18 @@ impl relm4::Component for GraphsWindow {
                     });
                 }
             }
-            GraphsWindowMsg::NotifyEditing => {
+            GraphsPageMsg::NotifyEditing => {
                 self.plots.broadcast(PlotComponentMsg::Redraw);
             }
-            GraphsWindowMsg::NotifyPlotsPerRow => {
+            GraphsPageMsg::NotifyPlotsPerRow => {
                 self.update_plots_layout();
-                sender.input(GraphsWindowMsg::SaveConfig);
+                sender.input(GraphsPageMsg::SaveConfig);
             }
-            GraphsWindowMsg::RemovePlot(index) => {
+            GraphsPageMsg::RemovePlot(index) => {
                 self.plots.guard().remove(index.current_index());
-                sender.input(GraphsWindowMsg::SaveConfig);
+                sender.input(GraphsPageMsg::SaveConfig);
             }
-            GraphsWindowMsg::AddPlot => {
+            GraphsPageMsg::AddPlot => {
                 self.plots.guard().push_back(PlotComponentConfig {
                     selected_stats: vec![],
                     data: self.stats_data.clone(),
@@ -260,15 +255,15 @@ impl relm4::Component for GraphsWindow {
                     plots_per_row: self.plots_per_row.clone(),
                     time_period: self.time_period_seconds_adj.clone(),
                 });
-                sender.input(GraphsWindowMsg::SaveConfig);
+                sender.input(GraphsPageMsg::SaveConfig);
             }
-            GraphsWindowMsg::SwapPlots(left, right) => {
+            GraphsPageMsg::SwapPlots(left, right) => {
                 self.plots
                     .guard()
                     .swap(left.current_index(), right.current_index());
-                sender.input(GraphsWindowMsg::SaveConfig);
+                sender.input(GraphsPageMsg::SaveConfig);
             }
-            GraphsWindowMsg::SaveConfig => {
+            GraphsPageMsg::SaveConfig => {
                 if let Some(gpu_id) = self.gpu_id.clone() {
                     CONFIG.write().edit(|config| {
                         config.gpus.entry(gpu_id).or_default().plots = self
@@ -283,7 +278,7 @@ impl relm4::Component for GraphsWindow {
                     });
                 }
             }
-            GraphsWindowMsg::ExportData => {
+            GraphsPageMsg::ExportData => {
                 let settings = SaveDialogSettings {
                     cancel_label: "Cancel".to_owned(),
                     accept_label: "Save".to_owned(),
@@ -318,7 +313,7 @@ impl relm4::Component for GraphsWindow {
     }
 }
 
-impl GraphsWindow {
+impl GraphsPage {
     fn update_plots_layout(&mut self) {
         let mut guard = self.plots.guard();
 

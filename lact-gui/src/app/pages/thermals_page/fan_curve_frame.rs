@@ -5,8 +5,8 @@ use crate::{
             adjustment_card::AdjustmentCard,
             adjustment_row::{AdjustmentRow, AdjustmentRowInit, AdjustmentRowMsg},
         },
-        graphs_window::plot::PlotColorScheme,
         msg::AppMsg,
+        pages::graphs_page::plot::PlotColorScheme,
     },
 };
 use adw::prelude::*;
