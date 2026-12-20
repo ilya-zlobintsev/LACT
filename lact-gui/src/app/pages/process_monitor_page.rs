@@ -1,14 +1,8 @@
 use std::collections::HashMap;
 
-use crate::app::{components::page_section::PageSection, utils::formatting};
-use gtk::{
-    glib::{
-        GString,
-        object::{Cast, ObjectExt},
-    },
-    pango,
-    prelude::{BoxExt as _, EditableExt, OrientableExt, SorterExt, WidgetExt},
-};
+use crate::app::utils::formatting;
+use adw::prelude::*;
+use gtk::{glib::GString, pango};
 use lact_schema::{ProcessInfo, ProcessList, ProcessType, ProcessUtilizationType};
 use relm4::{
     ComponentParts, ComponentSender, RelmObjectExt, RelmWidgetExt,
@@ -45,32 +39,27 @@ impl relm4::Component for ProcessMonitorPage {
             set_margin_top: 20,
             add_css_class: "process-monitor-page",
 
-            PageSection {
-                append_child: search_entry = &gtk::SearchEntry {
-                    set_margin_all: 5,
-
-                    connect_search_changed[sender] => move |entry| {
-                        sender.input(ProcessMonitorPageMsg::FilterChanged(entry.text()));
-                    },
+            #[name = "search_entry"]
+            gtk::SearchEntry {
+                connect_search_changed[sender] => move |entry| {
+                    sender.input(ProcessMonitorPageMsg::FilterChanged(entry.text()));
                 },
+            },
 
-                append_child = &gtk::ScrolledWindow {
-                    set_hscrollbar_policy: gtk::PolicyType::Automatic,
-                    set_vscrollbar_policy: gtk::PolicyType::Automatic,
-                    set_overflow: gtk::Overflow::Hidden,
+            gtk::ScrolledWindow {
+                set_hscrollbar_policy: gtk::PolicyType::Automatic,
+                set_vscrollbar_policy: gtk::PolicyType::Automatic,
+                set_overflow: gtk::Overflow::Hidden,
 
-                    set_vexpand: true,
-                    set_margin_all: 5,
-                    set_margin_top: 0,
-                    add_css_class: css::CARD,
+                set_vexpand: true,
+                add_css_class: css::CARD,
 
-                    model.processes.view.clone() {
-                        set_show_column_separators: true,
-                        set_show_row_separators: true,
-                        set_reorderable: false,
-                    }
-                },
-            }
+                model.processes.view.clone() {
+                    set_show_column_separators: false,
+                    set_show_row_separators: true,
+                    set_reorderable: false,
+                }
+            },
         }
     }
 
