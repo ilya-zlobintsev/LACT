@@ -12,6 +12,8 @@ use crate::bindings::nvidia::{
 use anyhow::{Context, bail};
 use nvml_wrapper::enums::device::DeviceArchitecture;
 use std::{
+    cell::RefCell,
+    collections::HashMap,
     ffi::{CStr, c_char, c_uint},
     mem::{self, transmute},
     ptr,
@@ -45,6 +47,7 @@ pub const CLOCK_CLIENT_CLK_VF_POINT_TYPE_PROG: NvU32 = 0;
 
 pub struct NvApi {
     lib: libloading::Library,
+    queries_cache: RefCell<HashMap<u32, *const ()>>,
 }
 
 impl NvApi {
@@ -53,7 +56,10 @@ impl NvApi {
             libloading::Library::new(LIBARY_NAME).context("Could not load nvidia API library")
         }?;
 
-        let handle = Self { lib };
+        let handle = Self {
+            lib,
+            queries_cache: RefCell::new(HashMap::new()),
+        };
 
         unsafe {
             let initialize = handle.query_interface(QUERY_NVAPI_INITIALIZE)?;
@@ -399,6 +405,12 @@ impl NvApi {
     }
 
     unsafe fn query_interface(&self, id: u32) -> anyhow::Result<*const ()> {
+        let mut queries_cache = self.queries_cache.borrow_mut();
+
+        if let Some(query) = queries_cache.get(&id) {
+            return Ok(*query);
+        }
+
         let query_interface = self
             .lib
             .get::<unsafe extern "C" fn(u32) -> *const ()>(QUERY_INTERFACE_FN)
@@ -409,6 +421,8 @@ impl NvApi {
         if f.is_null() {
             bail!("Got null response for query id {id:x}");
         }
+
+        queries_cache.insert(id, f);
 
         Ok(f)
     }
@@ -538,7 +552,7 @@ struct NvApiThermChannel {
 }
 
 #[repr(C)]
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct NvApiThermChannelInfo {
     version: NvU32,
     mask: i32,

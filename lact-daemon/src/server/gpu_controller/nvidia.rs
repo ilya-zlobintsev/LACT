@@ -35,7 +35,7 @@ use nvml_wrapper::{
     Device, Nvml,
     bitmasks::device::{PowerMizerModes, ThrottleReasons},
     enum_wrappers::device::{Clock, PerformanceState, TemperatureSensor, TemperatureThreshold},
-    enums::device::{GpuLockedClocksSetting, PowerMizerMode, UsedGpuMemory},
+    enums::device::{DeviceArchitecture, GpuLockedClocksSetting, PowerMizerMode, UsedGpuMemory},
     error::NvmlError,
 };
 use std::{
@@ -199,10 +199,17 @@ impl NvidiaGpuController {
         // Stop existing task to re-apply new curve
         self.stop_fan_control().await?;
 
+        let key = settings.temperature_key.unwrap_or_default();
         let device = self.device();
-        device
-            .temperature(TemperatureSensor::Gpu)
-            .context("Could not read temperature")?;
+        let arch = device.architecture()?;
+
+        let nvapi = self.nvapi.clone().context("NvApi is not available")?;
+        let nvapi_thermals = self.nvapi_thermals_info;
+
+        unsafe {
+            read_curve_temp(&nvapi, nvapi_thermals.as_ref(), &device, &arch, &key)
+                .context("Could not read temperature")?;
+        }
 
         let fan_count = device.num_fans().context("Could not read fan count")?;
         if fan_count == 0 {
@@ -245,10 +252,22 @@ impl NvidiaGpuController {
                     () = task_notify.notified() => break,
                 }
 
+                let started_at = Instant::now();
                 #[allow(clippy::cast_possible_wrap)]
-                let current_temp = device
-                    .temperature(TemperatureSensor::Gpu)
-                    .expect("Could not read temperature") as i32;
+                let result = unsafe {
+                    read_curve_temp(&nvapi, nvapi_thermals.as_ref(), &device, &arch, &key)
+                };
+                let current_temp = match result {
+                    Ok(value) => value,
+                    Err(err) => {
+                        error!("temperature could not be read: {err}, disabling fan control");
+                        break;
+                    }
+                };
+                trace!(
+                    "read sensor {key} in {}us",
+                    started_at.elapsed().as_micros()
+                );
 
                 if (last_temp - current_temp).abs() < change_threshold {
                     trace!(
@@ -541,6 +560,45 @@ impl NvidiaGpuController {
         }
 
         Ok(())
+    }
+}
+
+unsafe fn read_curve_temp(
+    (nvapi, handle): &(Rc<NvApi>, NvPhysicalGpuHandle),
+    thermals_info: Option<&NvApiThermChannelInfo>,
+    device: &Device<'_>,
+    arch: &DeviceArchitecture,
+    key: &TemperatureKey,
+) -> anyhow::Result<i32> {
+    match key {
+        TemperatureKey::Edge => Ok(device.temperature(TemperatureSensor::Gpu)?.try_into()?),
+        TemperatureKey::Junction => unsafe {
+            let thermals_info = thermals_info
+                .as_ref()
+                .context("No NvApi thermals info found")?;
+            let thermals = nvapi.therm_channel_get_status(*handle, thermals_info.mask())?;
+
+            nvapi
+                .read_hotspot(
+                    &thermals,
+                    thermals_info.hotspot_channel(),
+                    *handle,
+                    Some(arch),
+                )
+                .context("Could not read hotspot")
+        },
+        TemperatureKey::Mem => unsafe {
+            let thermals_info = thermals_info
+                .as_ref()
+                .context("No NvApi thermals info found")?;
+            let thermals = nvapi.therm_channel_get_status(*handle, thermals_info.mask())?;
+
+            thermals_info
+                .vram_channel()
+                .and_then(|channel| thermals.get_value(channel))
+                .context("Could not read memory temp")
+        },
+        TemperatureKey::Other(name) => bail!("Sensor '{name}' is not supported for fan control"),
     }
 }
 
@@ -935,7 +993,7 @@ impl GpuController for NvidiaGpuController {
                                     crit_hyst: None,
                                 },
                                 primary: true,
-                                display_only: true,
+                                display_only: false,
                             },
                         );
                     }
@@ -958,7 +1016,7 @@ impl GpuController for NvidiaGpuController {
                                     crit_hyst: None,
                                 },
                                 primary: true,
-                                display_only: true,
+                                display_only: false,
                             },
                         );
                     }
@@ -1053,7 +1111,7 @@ impl GpuController for NvidiaGpuController {
                 spindown_delay_ms: fan_settings.and_then(|settings| settings.spindown_delay_ms),
                 change_threshold: fan_settings.and_then(|settings| settings.change_threshold),
                 auto_threshold: fan_settings.and_then(|settings| settings.auto_threshold),
-                temperature_key: None,
+                temperature_key: fan_settings.and_then(|settings| settings.temperature_key.clone()),
                 speed_current,
                 speed_max: None,
                 speed_min: None,
