@@ -14,6 +14,7 @@ use crate::{
             },
         },
         msg::AppMsg,
+        utils::formatting::human_temperature_key,
     },
 };
 use adw::prelude::*;
@@ -297,7 +298,7 @@ impl relm4::Component for ThermalsFrame {
                                     options: self
                                         .temp_keys
                                         .iter()
-                                        .map(|key| key.to_string().into())
+                                        .map(|key| human_temperature_key(key).into())
                                         .collect(),
                                     selected: stats
                                         .fan
