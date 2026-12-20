@@ -188,9 +188,9 @@ mod benches {
                     fan: FanStats {
                         control_enabled: false,
                         pmfw_info: PmfwInfo::default(),
-                        pwm_current: Some(0),
-                        pwm_max: Some(255),
-                        pwm_min: Some(0),
+                        pwm_current: Some(0.0),
+                        pwm_max: Some(1.0),
+                        pwm_min: Some(0.0),
                         speed_current: Some(0),
                         speed_max: Some(3400),
                         speed_min: Some(0),

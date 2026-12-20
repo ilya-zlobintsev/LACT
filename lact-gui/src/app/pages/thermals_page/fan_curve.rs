@@ -5,7 +5,7 @@ use crate::{
 use adw::prelude::*;
 use gtk::gdk;
 use i18n_embed_fl::fl;
-use lact_schema::{FanCurveMap, FanStats, default_fan_curve};
+use lact_schema::{FanCurveMap, default_fan_curve};
 use plotters::{
     chart::ChartBuilder,
     prelude::{Circle, EmptyElement, IntoDrawingArea, Text},
@@ -31,13 +31,6 @@ pub const DEFAULT_SPEED_RANGE: RangeInclusive<f32> = 0.0..=1.0;
 
 const TEMPERATURE_DRAG_MARGIN: f32 = 4.0;
 const PERCENTAGE_DRAG_MARGIN: f32 = 0.04;
-
-pub fn fan_speed_range(fan: &FanStats) -> RangeInclusive<f32> {
-    fan.pwm_min
-        .zip(fan.pwm_max)
-        .map(|(min, max)| (min as f32 / f32::from(u8::MAX))..=(max as f32 / f32::from(u8::MAX)))
-        .unwrap_or(DEFAULT_SPEED_RANGE)
-}
 
 pub struct FanCurveEditor {
     /// PMFW fan control on AMD RDNA3+ with fixed length

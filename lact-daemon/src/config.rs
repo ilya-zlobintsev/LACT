@@ -182,12 +182,9 @@ impl Config {
                             let stats = controller.get_stats(Some(gpu));
 
                             if let Some(fan_settings) = &mut gpu.fan_control_settings
-                                && let (Some(pwm_min), Some(pwm_max)) =
+                                && let (Some(ratio_min), Some(ratio_max)) =
                                     (stats.fan.pwm_min, stats.fan.pwm_max)
                             {
-                                let ratio_min = (pwm_min as f32) / f32::from(u8::MAX);
-                                let ratio_max = (pwm_max as f32) / f32::from(u8::MAX);
-
                                 for value in fan_settings
                                     .curve
                                     .iter_mut()

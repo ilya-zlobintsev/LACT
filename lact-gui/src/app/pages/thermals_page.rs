@@ -10,7 +10,7 @@ use crate::app::{
 };
 use adw::prelude::*;
 use fan_curve::{
-    DEFAULT_TEMP_RANGE, FanCurveEditor, FanCurveEditorMsg, FanCurveSetup, fan_speed_range,
+    DEFAULT_SPEED_RANGE, DEFAULT_TEMP_RANGE, FanCurveEditor, FanCurveEditorMsg, FanCurveSetup,
 };
 use lact_schema::{DeviceFlag, FanControlMode, config::GpuConfig, default_fan_curve};
 use relm4::{
@@ -104,7 +104,12 @@ impl relm4::Component for ThermalsPage {
                             .emit(FanCurveEditorMsg::Setup(FanCurveSetup {
                                 curve: stats.fan.curve.clone().unwrap_or_else(default_fan_curve),
                                 hw_based: self.has_pmfw,
-                                speed_range: fan_speed_range(&stats.fan),
+                                speed_range: stats
+                                    .fan
+                                    .pwm_min
+                                    .zip(stats.fan.pwm_max)
+                                    .map(|(min, max)| min..=max)
+                                    .unwrap_or(DEFAULT_SPEED_RANGE),
                                 temperature_range: stats
                                     .fan
                                     .temperature_range

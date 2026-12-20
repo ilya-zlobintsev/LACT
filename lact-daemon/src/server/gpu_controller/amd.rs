@@ -834,11 +834,7 @@ impl GpuController for AmdGpuController {
             .or_else(|| self.common.pci_info.device_pci_info.model.clone())
     }
 
-    #[allow(
-        clippy::cast_sign_loss,
-        clippy::cast_possible_truncation,
-        clippy::too_many_lines
-    )]
+    #[allow(clippy::too_many_lines)]
     fn get_stats(&self, gpu_config: Option<&GpuConfig>) -> DeviceStats {
         let metrics = GpuMetrics::get_from_sysfs_path(self.handle.get_path()).ok();
         let metrics = metrics.as_ref();
@@ -850,13 +846,17 @@ impl GpuController for AmdGpuController {
             .map(|range| &range.speed_range);
 
         let pwm_max = pmfw_curve_range
-            .map(|range| *range.end())
-            .map(|percent| (f64::from(percent) * 2.55) as u32)
-            .or_else(|| self.hw_mon_and_then(HwMon::get_fan_max_pwm).map(u32::from));
+            .map(|range| f32::from(*range.end()) / 100.0)
+            .or_else(|| {
+                self.hw_mon_and_then(HwMon::get_fan_max_pwm)
+                    .map(|pwm| f32::from(pwm) / f32::from(u8::MAX))
+            });
         let pwm_min = pmfw_curve_range
-            .map(|range| *range.start())
-            .map(|percent| (f64::from(percent) * 2.55) as u32)
-            .or_else(|| self.hw_mon_and_then(HwMon::get_fan_min_pwm).map(u32::from));
+            .map(|range| f32::from(*range.start()) / 100.0)
+            .or_else(|| {
+                self.hw_mon_and_then(HwMon::get_fan_min_pwm)
+                    .map(|pwm| f32::from(pwm) / f32::from(u8::MAX))
+            });
 
         let mut temps: IndexMap<TemperatureKey, TemperatureEntry> = IndexMap::new();
 
@@ -1005,11 +1005,14 @@ impl GpuController for AmdGpuController {
                 }),
                 speed_max: self.hw_mon_and_then(HwMon::get_fan_max),
                 speed_min: self.hw_mon_and_then(HwMon::get_fan_min),
-                pwm_current: self.hw_mon_and_then(HwMon::get_fan_pwm).or_else(|| {
-                    metrics
-                        .and_then(MetricsInfo::get_fan_pwm)
-                        .and_then(|pwm| u8::try_from(pwm).ok())
-                }),
+                pwm_current: self
+                    .hw_mon_and_then(HwMon::get_fan_pwm)
+                    .or_else(|| {
+                        metrics
+                            .and_then(MetricsInfo::get_fan_pwm)
+                            .and_then(|pwm| u8::try_from(pwm).ok())
+                    })
+                    .map(|pwm| f32::from(pwm) / f32::from(u8::MAX)),
                 pwm_max,
                 pwm_min,
                 temperature_range: pmfw_curve

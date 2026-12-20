@@ -112,8 +112,8 @@ pub async fn stats(ctx: CliContext<'_>) -> Result<()> {
         );
     }
 
-    if let Some(pwm) = stats.fan.pwm_current {
-        print!("Fan Speed: {:.0}%", pwm as f64 / 255.0 * 100.0);
+    if let Some(percent) = stats.fan.percent() {
+        print!("Fan Speed: {percent}%");
 
         if let Some(rpm) = stats.fan.speed_current {
             print!(" ({rpm} RPM)");

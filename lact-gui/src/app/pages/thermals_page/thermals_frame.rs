@@ -1,6 +1,6 @@
 use super::{
     ThermalsPageMsg,
-    fan_curve::{DEFAULT_TEMP_RANGE, fan_speed_range},
+    fan_curve::{DEFAULT_SPEED_RANGE, DEFAULT_TEMP_RANGE},
 };
 use crate::{
     APP_BROKER, I18N,
@@ -375,9 +375,14 @@ impl relm4::Component for ThermalsFrame {
                         );
                     }
 
-                    let speed_range = fan_speed_range(&stats.fan);
-                    let lower = (f64::from(*speed_range.start()) * 100.0).round();
-                    let upper = (f64::from(*speed_range.end()) * 100.0).round();
+                    let lower =
+                        (f64::from(stats.fan.pwm_min.unwrap_or(*DEFAULT_SPEED_RANGE.start()))
+                            * 100.0)
+                            .round();
+                    let upper =
+                        (f64::from(stats.fan.pwm_max.unwrap_or(*DEFAULT_SPEED_RANGE.end()))
+                            * 100.0)
+                            .round();
                     self.insert_adjustment_row(
                         ThermalSetting::StaticSpeed,
                         fl!(I18N, "static-speed"),

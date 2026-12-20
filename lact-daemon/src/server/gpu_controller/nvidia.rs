@@ -874,12 +874,7 @@ impl GpuController for NvidiaGpuController {
         })
     }
 
-    #[allow(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::too_many_lines
-    )]
+    #[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
     fn get_stats(&self, gpu_config: Option<&GpuConfig>) -> DeviceStats {
         let device = self.device();
 
@@ -1014,7 +1009,7 @@ impl GpuController for NvidiaGpuController {
             (None, None)
         } else {
             let pwm_current = average_fan_value(num_fans, |idx| device.fan_speed(idx))
-                .map(|avg_speed| (f64::from(avg_speed) * 2.55) as u8);
+                .map(|avg_speed| (avg_speed as f32 / 100.0).min(1.0));
 
             let speed_current = average_fan_value(num_fans, |idx| device.fan_speed_rpm(idx));
 
@@ -1063,8 +1058,8 @@ impl GpuController for NvidiaGpuController {
                 speed_max: None,
                 speed_min: None,
                 pwm_current,
-                pwm_max: fan_range.map(|(_, max)| (f64::from(max) * 2.55).round() as u32),
-                pwm_min: fan_range.map(|(min, _)| (f64::from(min) * 2.55).round() as u32),
+                pwm_max: fan_range.map(|(_, max)| max as f32 / 100.0),
+                pwm_min: fan_range.map(|(min, _)| min as f32 / 100.0),
                 temperature_range: None,
                 pmfw_info: PmfwInfo::default(),
             },
