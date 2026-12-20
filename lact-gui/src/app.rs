@@ -209,11 +209,7 @@ impl AsyncComponent for AppModel {
 
                                     model.profile_selector.widget().clone() {},
 
-                                    gtk::Separator {},
-
                                     model.page_navigation.widget(),
-
-                                    gtk::Separator {},
 
                                     gtk::Box {
                                         set_orientation: gtk::Orientation::Vertical,
