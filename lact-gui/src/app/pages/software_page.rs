@@ -18,6 +18,7 @@ use lact_client::schema::{GIT_COMMIT, SystemInfo};
 use lact_schema::{DeviceApiInfo, OpenCLInfo, VulkanInfo};
 use relm4::{Component, ComponentController, ComponentParts, ComponentSender, RelmWidgetExt};
 use relm4_components::simple_combo_box::{SimpleComboBox, SimpleComboBoxMsg};
+#[cfg(not(feature = "waydriver-tests"))]
 use std::fmt::Write as _;
 use vulkan::feature_window::{VulkanFeature, VulkanFeaturesWindow};
 
@@ -280,6 +281,7 @@ impl relm4::SimpleComponent for SoftwarePage {
         if embedded {
             daemon_version.push_str("-embedded");
         }
+        #[cfg(not(feature = "waydriver-tests"))]
         if let Some(commit) = &system_info.version.commit {
             let daemon_commit_link = format!("{REPO_URL}/commit/{commit}");
             write!(
@@ -295,8 +297,14 @@ impl relm4::SimpleComponent for SoftwarePage {
             "release"
         };
         let gui_commit_link = format!("{REPO_URL}/commit/{GIT_COMMIT}");
+
+        #[cfg(not(feature = "waydriver-tests"))]
         let gui_version = format!(
             "{GUI_VERSION}-{gui_profile} (commit <a href=\"{gui_commit_link}\">{GIT_COMMIT}</a>)"
+        );
+        #[cfg(feature = "waydriver-tests")]
+        let gui_version = format!(
+            "{GUI_VERSION}-{gui_profile} (commit <a href=\"{gui_commit_link}\">abcdef</a>)"
         );
 
         let loader_picture = loader::new();
