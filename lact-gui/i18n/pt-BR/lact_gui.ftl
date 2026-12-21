@@ -75,7 +75,6 @@ amd-cache-desc =
         [1] local para cada CU
        *[other] compartilhado entre { $shared } CUs
     }
-fan-control-section = Controle de ventoinha
 oc-missing-fan-control-warning = Aviso: o suporte a overclock está desabilitado, a funcionalidade de controle de ventoinha não está disponível.
 pmfw-reset-warning = Aviso: isso redefine as configurações de firmware da ventoinha!
 reset-config = Redefinir configuração
@@ -100,7 +99,6 @@ pstates = Estados de energia
 gpu-pstates = Estados de energia da GPU
 vram-pstates = Estados de energia da VRAM
 enable-pstate-config = Habilitar configuração do estado de energia
-show-historical-charts = Mostrar gráficos de histórico
 settings-profile = Perfil das configurações
 auto-switch-profiles = Trocar automaticamente
 add-profile = Adiciona novo perfil
@@ -173,7 +171,6 @@ generate-debug-snapshot = Gerar snapshot de depuração
 dump-vbios = Exportar VBIOS
 reset-all-config = Redefinir todas configurações
 stats-update-interval = Intervalo de atualização (ms)
-show-process-monitor = Mostrar monitor de processos
 temperature-sensor = Sensor de temperatura
 spindown-delay = Atraso da desaceleração (ms)
 spindown-delay-tooltip = Por quanto tempo a GPU precisa permanecer em uma temperatura mais baixa antes de desacelerar a ventoinha
