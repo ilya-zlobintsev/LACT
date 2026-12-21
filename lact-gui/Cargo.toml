@@ -7,6 +7,15 @@ edition.workspace = true
 [features]
 default = []
 gtk-tests = []
+waydriver-tests = [
+    "gtk-tests",
+    "lact-daemon/mock",
+
+    "dep:waydriver",
+    "dep:waydriver-capture-mutter",
+    "dep:waydriver-compositor-mutter",
+    "dep:waydriver-input-mutter",
+]
 bench = ["dep:divan"]
 
 [dependencies]
@@ -33,6 +42,8 @@ adw = { package = "libadwaita", version = "0.9.2", features = ["v1_5"] }
 relm4 = { version = "0.11.0", features = ["libadwaita"] }
 relm4-components = "0.11.0"
 
+tokio = { workspace = true }
+
 i18n-embed = { workspace = true }
 i18n-embed-fl = { workspace = true }
 rust-embed = { workspace = true }
@@ -53,5 +64,16 @@ thread-priority = "3.1.1"
 
 divan = { workspace = true, optional = true }
 
+
+waydriver = { version = "0.3.10", optional = true }
+waydriver-capture-mutter = { version = "0.3.10", optional = true }
+waydriver-compositor-mutter = { version = "0.3.10", optional = true }
+waydriver-input-mutter = { version = "0.3.10", optional = true }
+
 [dev-dependencies]
 pretty_assertions = "1.4.1"
+
+[[test]]
+name = "gui_snapshot"
+required-features = ["waydriver-tests"]
+harness = false
