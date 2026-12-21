@@ -186,6 +186,18 @@ impl relm4::Component for PreferencesDialog {
                             APP_BROKER.send(AppMsg::ExperimentalFeaturesChanged);
                         },
                     },
+
+                    adw::SwitchRow {
+                        set_title: &fl!(I18N, "nvidia-clock-domains"),
+                        set_subtitle: &fl!(I18N, "nvidia-clock-domains-description"),
+                        set_active: CONFIG.read().experimental_nvidia_clock_domains,
+                        connect_active_notify => move |row| {
+                            CONFIG.write().edit(|config| {
+                                config.experimental_nvidia_clock_domains = row.is_active();
+                            });
+                            APP_BROKER.send(AppMsg::ExperimentalFeaturesChanged);
+                        },
+                    },
                 },
 
                 add = &adw::PreferencesGroup {

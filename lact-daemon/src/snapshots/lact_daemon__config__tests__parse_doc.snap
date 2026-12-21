@@ -66,6 +66,11 @@ gpus:
         voltage: 750
     voltage_offset: 0
     voltage_boost: 0
+    nvidia_clock_domains:
+      xbar_clock_offset: 0
+      sys_clock_offset: 0
+      xbar_voltage_offset: 0
+      sys_voltage_offset: 0
     power_profile_mode_index: 0
     custom_power_profile_mode_hueristics:
       - - 0
