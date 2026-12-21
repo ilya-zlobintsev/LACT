@@ -24,7 +24,6 @@ device-not-found = התקן { $kind } לא נמצא
 cache-info = פרטי מטמון
 nvidia-cache-desc = { $size } L{ $level }
 monitoring-section = מעקב
-fan-control-section = בקרת מאווררים
 temperatures = טמפרטורות
 oc-missing-fan-control-warning = אזהרה: תמיכה בהמהרה כבויה, יכולת בקרת המאוורים לא זמינה.
 fan-speed = מהירות מאוורר

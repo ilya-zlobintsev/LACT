@@ -27,7 +27,7 @@ cache-info = 캐쉬 정보
 hw-ip-info = 하드웨어 IP 정보
 hw-queues = 큐
 amd-cache-desc =
-    { $size } L{ $level } { $types } 캐시 { $shared ->
+    { $size } L{ $level } { $types } 캐쉬 { $shared ->
         [1] 각 CU에 로컬
        *[other] { $shared }개 CU 간 공유
     }
@@ -36,7 +36,6 @@ cache-data = 데이터
 cache-instruction = 명령어
 cache-cpu = CPU
 monitoring-section = 모니터링
-fan-control-section = 팬 제어
 temperatures = 온도
 oc-missing-fan-control-warning = 경고: 오버클럭 지원이 비활성화되어 있어 팬 제어 기능을 사용할 수 없습니다.
 fan-speed = 팬 속도
@@ -159,8 +158,6 @@ vram-pstates = VRAM 전력 상태
 pstates-manual-needed = P-상태 구성을 활성화하려면, 성능 수준은 수동으로 설정해야 합니다.
 enable-pstate-config = P-상태 구성
 menu = 메뉴
-show-historical-charts = 그래프 표시
-show-process-monitor = 프로세스 모니터 표시
 generate-debug-snapshot = 디버그 스냅샷 생성
 dump-vbios = VBIOS 덤프
 reset-all-config = 전체 구성 초기화
@@ -240,7 +237,6 @@ display-connection = 연결
 display-manufacture-date = 제조일
 displays-missing = 표시장치가 탐색되지 않음
 vf-curve-flatten-selection = 선택영역 평탄화
-thresholds-section = 임계값; 한계
 gtt-usage = GTT 사용량:
 color-scheme = 색상 구성표
 color-scheme-auto = 시스템
@@ -318,3 +314,4 @@ uma-carveout = UMA 독점 크기
 uma-carveout-caption = 전용 VRAM으로 제공된 메모리 용량. 적용하려면 재시작이 필요합니다.
 enable-locked-clocks = 클럭 잠금
 pcie-speed = PCIe 링크 속도
+process-monitor-page = 프로세스 모니터
