@@ -98,6 +98,8 @@ pub struct ClocksConfiguration {
     pub nvidia_gpu_vf_curve: IndexMap<u8, NvidiaCurvePoint>,
     pub voltage_offset: Option<i32>,
     pub voltage_boost: Option<i32>,
+    #[serde(default, skip_serializing_if = "NvidiaClockDomainsConfig::is_empty")]
+    pub nvidia_clock_domains: NvidiaClockDomainsConfig,
 }
 
 impl ClocksConfiguration {
@@ -159,6 +161,21 @@ pub struct CurvePoint {
 pub struct NvidiaCurvePoint {
     pub clockspeed_offset: i32,
     pub voltage: Option<u32>,
+}
+
+#[skip_serializing_none]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct NvidiaClockDomainsConfig {
+    pub xbar_clock_offset: Option<i32>,
+    pub sys_clock_offset: Option<i32>,
+    pub xbar_voltage_offset: Option<i32>,
+    pub sys_voltage_offset: Option<i32>,
+}
+
+impl NvidiaClockDomainsConfig {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 mod int_map {

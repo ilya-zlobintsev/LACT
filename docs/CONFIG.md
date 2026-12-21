@@ -212,6 +212,12 @@ gpus:
       0: -100
     mem_clock_offsets:
       0: 200
+    # Nvidia XBAR/SYS clock offsets in MHz (Ampere and newer) and MSVDD (rail 1) voltage offsets in mV (Blackwell and newer).
+    nvidia_clock_domains:
+      xbar_clock_offset: 0
+      sys_clock_offset: 0
+      xbar_voltage_offset: 0
+      sys_voltage_offset: 0
 
     # Index of the UMA (dedicated VRAM) configuration that should be used.
     # Needs a reboot to actually take effect. Applicable to certain AMD iGPUs.
