@@ -15,7 +15,7 @@ env:
 jobs:
   build-test:
     runs-on: ubuntu-24.04
-    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    if: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup-environment
@@ -36,7 +36,7 @@ jobs:
 
   check-clippy:
     runs-on: ubuntu-24.04
-    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    if: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup-environment
@@ -134,7 +134,7 @@ jobs:
 
   check-features-powerset:
     runs-on: ubuntu-24.04
-    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    if: ${{ github.event_name == 'pull_request' }}
     strategy:
       matrix:
         command:
