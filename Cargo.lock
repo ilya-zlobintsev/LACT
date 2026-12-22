@@ -1730,8 +1730,9 @@ dependencies = [
 
 [[package]]
 name = "libdisplay-info"
-version = "0.3.0"
-source = "git+https://github.com/PolyMeilex/libdisplay-info-rs?branch=libdisplay-0.4#a2890463af474e4ec3f0037d54d53caba2b9f38b"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a76d03f60b0fb9f6eb573e320ae6e98344801f05dd03afbd26de3f4595d3ea9"
 dependencies = [
  "bitflags",
  "libc",
@@ -1742,8 +1743,9 @@ dependencies = [
 
 [[package]]
 name = "libdisplay-info-derive"
-version = "0.1.1"
-source = "git+https://github.com/PolyMeilex/libdisplay-info-rs?branch=libdisplay-0.4#a2890463af474e4ec3f0037d54d53caba2b9f38b"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9fb3870e6a8f3f1b82ed9d35bade1d88f0baf3d7719bfcac32ddeefb035d1638"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1752,8 +1754,9 @@ dependencies = [
 
 [[package]]
 name = "libdisplay-info-sys"
-version = "0.3.0"
-source = "git+https://github.com/PolyMeilex/libdisplay-info-rs?branch=libdisplay-0.4#a2890463af474e4ec3f0037d54d53caba2b9f38b"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb91b9cdfe1b82f84c79c2206f20bfed429c6074fe25801a957fae5af30ae63f"
 dependencies = [
  "semver",
  "system-deps 7.0.8",
