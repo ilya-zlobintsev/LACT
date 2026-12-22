@@ -932,7 +932,7 @@ impl<'a> Handler {
             }
         }
 
-        self.cleanup().await;
+        self.cleanup_controllers().await;
         self.config.write().await.current_profile = name;
 
         self.apply_current_config().await?;
@@ -1299,6 +1299,10 @@ impl<'a> Handler {
             error!("profile watcher cleanup timed out after {err}");
         }
 
+        self.cleanup_controllers().await;
+    }
+
+    async fn cleanup_controllers(&self) {
         let disable_clocks_cleanup = self.config.read().await.daemon.disable_clocks_cleanup;
 
         let controllers = self.gpu_controllers.read().await;
