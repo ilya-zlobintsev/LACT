@@ -1,3 +1,6 @@
+#![warn(clippy::pedantic)]
+#![allow(clippy::missing_panics_doc)]
+
 mod subcommands;
 
 use crate::subcommands::{
@@ -13,6 +16,8 @@ use lact_schema::{
     request::ConfirmCommand,
 };
 
+/// # Errors
+/// Returns an error when the daemon connection or the requested command fails.
 pub fn run(args: CliArgs) -> Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -80,36 +85,32 @@ impl CliContext<'_> {
             bail!("No GPUs detected");
         }
 
-        match self.args.gpu_id {
-            Some(ref id) => {
-                let id = if let Ok(index) = id.parse::<usize>() {
-                    entries
-                        .get(index)
-                        .with_context(|| format!("Could not get GPU {id}"))?
-                        .id
-                        .clone()
-                } else if entries.iter().any(|entry| entry.id == *id) {
-                    id.clone()
-                } else {
-                    bail!("GPU with id {id} not found")
-                };
+        if let Some(ref id) = self.args.gpu_id {
+            let id = if let Ok(index) = id.parse::<usize>() {
+                entries
+                    .get(index)
+                    .with_context(|| format!("Could not get GPU {id}"))?
+                    .id
+                    .clone()
+            } else if entries.iter().any(|entry| entry.id == *id) {
+                id.clone()
+            } else {
+                bail!("GPU with id {id} not found")
+            };
 
-                Ok(id)
+            Ok(id)
+        } else {
+            let first_entry = entries.first().unwrap();
+            if entries.len() > 1 {
+                eprintln!(
+                    "GPU id not specified, selecting {}",
+                    first_entry
+                        .name
+                        .as_deref()
+                        .map_or("<Unknown>", clean_gpu_name)
+                );
             }
-            None => {
-                let first_entry = entries.first().unwrap();
-                if entries.len() > 1 {
-                    eprintln!(
-                        "GPU id not specified, selecting {}",
-                        first_entry
-                            .name
-                            .as_deref()
-                            .map(clean_gpu_name)
-                            .unwrap_or("<Unknown>")
-                    );
-                }
-                Ok(first_entry.id.clone())
-            }
+            Ok(first_entry.id.clone())
         }
     }
 
