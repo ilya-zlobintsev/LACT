@@ -8,6 +8,7 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::RwLock;
+use tracing::error;
 
 #[derive(Properties, Default)]
 #[properties(wrapper_type = super::Plot)]
@@ -48,18 +49,29 @@ impl WidgetImpl for Plot {
     fn snapshot(&self, snapshot: &gtk::Snapshot) {
         let width = self.obj().width() as u32;
         let height = self.obj().height() as u32;
-        let scale_factor = self.obj().scale_factor();
+        let scale_factor = self
+            .obj()
+            .native()
+            .and_then(|native| native.surface())
+            .map(|surface| surface.scale())
+            .unwrap_or_else(|| {
+                error!("could not get scaling ratio from surface");
+                1.0
+            });
 
         if width == 0 || height == 0 {
             return;
         }
 
-        let effective_size = (width * scale_factor as u32, height * scale_factor as u32);
+        let effective_size = (
+            (width as f64 * scale_factor) as i32,
+            (height as f64 * scale_factor) as i32,
+        );
 
         let last_texture = self.get_last_texture();
         let size_changed = last_texture
             .as_ref()
-            .map(|texture| (texture.width() as u32, texture.height() as u32) != effective_size)
+            .map(|texture| (texture.width(), texture.height()) != effective_size)
             .unwrap_or(true);
 
         if self.dirty.replace(false) || size_changed {
@@ -147,7 +159,7 @@ mod benches {
                     data,
                     width: 1920,
                     height: 1080,
-                    scale_factor: 1,
+                    scale_factor: 1.5,
                     base_font_size: 13.0,
                     time_period_seconds: 60,
                     print_extra_info: false,
