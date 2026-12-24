@@ -1017,6 +1017,23 @@ impl GpuController for IntelGpuController {
     }
 }
 
+/// Truncates the given fan curve into a more readable curve.
+///
+/// If the hwmon has 2 effective points
+/// - and they are the same speed and 1C and 2C, we return only the first point;
+/// - and they are the same speed, 1C from each other, the user specified only one point and that
+/// point matches the first point of hwmon, then we return only the first point.
+///
+/// We also remove disabled points (points that the speed and temperature are both 0).
+///
+/// Examples (temperature, speed):
+///
+/// | Input | Output |
+/// | --- | --- |
+/// | (0, 0) (0, 0) (0, 0) | (0, 0) |
+/// | (1, 0.5) (2, 0.5) (0, 0) (0, 0) | (1, 0.5) |
+/// | (20, 0.3) (30, 0.4) (35, 0.5) (0, 0) | (20, 0.3) (30, 0.4) (35, 0.5) |
+/// | (30, 0.3) (31, 0.3) (0, 0) | (30, 0.3) |
 #[allow(clippy::float_cmp)]
 fn truncate_effective_curve(
     mut all_points: Vec<(i32, f32)>,
