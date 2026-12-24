@@ -2,6 +2,7 @@ mod driver;
 pub mod nvapi;
 
 use super::{CommonControllerInfo, DEFAULT_FAN_INTERVAL_MS, FanControlHandle, GpuController};
+use crate::server::gpu_defaults::GpuDefaults;
 use crate::{
     bindings::nvidia::NvPhysicalGpuHandle,
     server::gpu_controller::{
@@ -13,7 +14,6 @@ use crate::{
             ClockClkDomainsInfoV4, NvApiThermChannelInfo, NvGpuClockDomainId,
         },
     },
-    server::gpu_defaults::GpuDefaults,
 };
 use amdgpu_sysfs::{
     gpu_handle::{PowerLevelId, fan_control::FanInfo, power_profile_mode::PowerProfileModesTable},

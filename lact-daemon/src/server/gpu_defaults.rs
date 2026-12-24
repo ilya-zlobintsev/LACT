@@ -8,16 +8,13 @@ use tracing::error;
 const FILE_NAME: &str = "lactd-defaults.json";
 
 #[skip_serializing_none]
-#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+#[derive(Serialize, Deserialize, Debug, Default)]
 pub struct GpuDefaults {
     pub power_cap: Option<f64>,
     pub target_temp: Option<u32>,
 }
 
-/// Default values of settings which cannot be queried from the driver once they are changed.
-///
-/// Stored in the runtime directory, so that they survive a daemon crash or restart,
-/// but get recorded again after a reboot, when the GPU settings are reset as well.
+/// Defaults that can't be read once changed, valid until reboot
 #[derive(Default)]
 pub struct RecordedDefaults(BTreeMap<String, GpuDefaults>);
 
@@ -28,14 +25,12 @@ impl RecordedDefaults {
             return Ok(Self::default());
         }
 
-        let contents = fs::read_to_string(path).context("Could not read file")?;
-        serde_json::from_str(&contents)
+        serde_json::from_str(&fs::read_to_string(path).context("Could not read file")?)
             .map(Self)
             .context("Could not deserialize contents")
     }
 
-    /// Restores previously recorded defaults, and records them for GPUs that were not seen before.
-    /// Must be called before any settings are applied to the controllers.
+    /// Must be called before applying settings
     pub fn sync(&mut self, controllers: &mut BTreeMap<String, DynGpuController>) {
         let previous_len = self.0.len();
 

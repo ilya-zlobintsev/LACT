@@ -6,10 +6,10 @@ use self::drm::DrmProvider;
 use self::drm::mock::MockDrmProvider;
 use self::drm::{i915::I915DrmProvider, xe::XeDrmProvider};
 use super::{CommonControllerInfo, GpuController};
+use crate::server::gpu_defaults::GpuDefaults;
 use crate::{
     bindings::intel::IntelDrm,
     server::gpu_controller::common::fdinfo::{self, DrmUtilMap},
-    server::gpu_defaults::GpuDefaults,
 };
 use amdgpu_sysfs::{gpu_handle::power_profile_mode::PowerProfileModesTable, hw_mon::Temperature};
 use anyhow::{Context, Error, anyhow, bail, ensure};
