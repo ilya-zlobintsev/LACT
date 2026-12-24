@@ -20,7 +20,7 @@ use lact_schema::{
     PowerStates, PowerStats, ProcessList, ProcessUtilizationType, TemperatureEntry, VoltageStats,
     VramStats, config::GpuConfig,
 };
-use lact_schema::{FanControlMode::Static, TemperatureKey};
+use lact_schema::{TemperatureKey};
 use lact_schema::{FanCurveMap, config::FanCurve};
 use std::{
     borrow::Cow,
@@ -1033,7 +1033,7 @@ impl GpuController for IntelGpuController {
 /// If the hwmon has 2 effective points
 /// - and they are the same speed and 1C and 2C, we return only the first point;
 /// - and they are the same speed, 1C from each other, the user specified only one point and that
-/// point matches the first point of hwmon, then we return only the first point.
+///   point matches the first point of hwmon, then we return only the first point.
 ///
 /// We also remove disabled points (points that the speed and temperature are both 0).
 ///
@@ -1069,8 +1069,9 @@ fn truncate_effective_curve(
         && all_points.get(2).is_none() //only 2 points
         && let Some(config) = gpu_config
         && let Some(fan_settings) = &config.fan_control_settings
-        && let Some(first_user) = fan_settings.curve.0.get(&first.0) //if the user does not have that temp, then the config is out of sync
-        && !fan_settings.curve.0.contains_key(&second.0) //user configured only 1 point
+        && let Some(user_curve) = &fan_settings.curve
+        && let Some(first_user) = user_curve.0.get(&first.0) //if the user does not have that temp, then the config is out of sync
+        && !user_curve.0.contains_key(&second.0) //user configured only 1 point
         && second.0 - first.0 == 1 //same temp in practice
         && first.1 == second.1 //same speed
         && (*first_user - first.1).abs() <= 0.01
