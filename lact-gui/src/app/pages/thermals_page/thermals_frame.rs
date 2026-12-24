@@ -437,14 +437,8 @@ impl relm4::Component for ThermalsFrame {
                     );
 
                     self.update_row_visibility();
-                    sender
-                        .output(ThermalsPageMsg::FanModeChanged(self.selected_mode()))
-                        .unwrap();
                 } else if fan_speed_changed {
                     self.update_row_visibility();
-                    sender
-                        .output(ThermalsPageMsg::FanModeChanged(self.selected_mode()))
-                        .unwrap();
                 }
             }
             ThermalsFrameMsg::SettingChanged(setting) => {
@@ -452,9 +446,6 @@ impl relm4::Component for ThermalsFrame {
                 APP_BROKER.send(AppMsg::SettingsChanged);
                 if setting == ThermalSetting::Mode {
                     self.update_row_visibility();
-                    sender
-                        .output(ThermalsPageMsg::FanModeChanged(self.selected_mode()))
-                        .unwrap();
                 }
             }
             ThermalsFrameMsg::Reset => {

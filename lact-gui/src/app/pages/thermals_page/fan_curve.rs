@@ -63,7 +63,6 @@ pub struct FanCurveSetup {
 #[derive(Debug)]
 pub enum FanCurveEditorMsg {
     Show,
-    Hide,
     Setup(FanCurveSetup),
     DragStart,
     DragUpdate(f64, f64),
@@ -228,9 +227,6 @@ impl relm4::Component for FanCurveEditor {
         match msg {
             FanCurveEditorMsg::Show => {
                 root.present();
-            }
-            FanCurveEditorMsg::Hide => {
-                root.set_visible(false);
             }
             FanCurveEditorMsg::Setup(msg) => {
                 *self.chart.data.borrow_mut() =
