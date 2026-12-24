@@ -50,7 +50,6 @@ plotters-cairo = "0.9.0"
 cairo-rs = { version = "0.22", default-features = false }
 
 thread-priority = "3.1.1"
-gbm = { version = "0.18.0", default-features = false }
 
 divan = { workspace = true, optional = true }
 
