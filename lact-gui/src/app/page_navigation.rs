@@ -5,6 +5,7 @@ use super::{
     utils::ext::RelmLaunchable,
 };
 use adw::prelude::*;
+use gtk::accessible;
 use relm4::{ComponentController, ComponentParts, ComponentSender, binding::BoolBinding};
 
 pub struct PageNavigation {
@@ -36,6 +37,8 @@ impl relm4::Component for PageNavigation {
         #[root]
         gtk::ListBox {
             add_css_class: "navigation-sidebar",
+            update_property: &[accessible::Property::Label("navigation-sidebar")],
+
             set_vexpand: true,
             connect_row_selected[sender] => move |_, row| {
                 if let Some(row) = row {
