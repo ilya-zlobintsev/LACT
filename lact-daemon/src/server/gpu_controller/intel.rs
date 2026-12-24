@@ -606,7 +606,7 @@ impl IntelGpuController {
         }
 
         for (point, (temperature, speed)) in curve.0.iter().enumerate() {
-            self.set_hwmon_fan_curve_point((point + 1) as u8, *temperature, *speed)?;
+            self.set_hwmon_fan_curve_point((point + 1) as u8, *temperature, *speed, fans)?;
         }
 
         let last_point: Option<(&i32, &f32)> = curve.0.iter().last();
@@ -615,22 +615,30 @@ impl IntelGpuController {
             && curve.0.len() < 2
         {
             // the xe driver needs at least 2 points
-            self.set_hwmon_fan_curve_point(2, (*last_point.0) + 1, *last_point.1)?;
-            self.set_hwmon_fan_curve_point(3, 0, 0.0)?;
+            self.set_hwmon_fan_curve_point(2, (*last_point.0) + 1, *last_point.1, fans)?;
+            self.set_hwmon_fan_curve_point(3, 0, 0.0, fans)?;
         } else if (curve.0.len() as u8) < self.get_hwmon_controllable_points_amount() {
             // setting a point's speed and temperature to 0 disables all points after that
-            self.set_hwmon_fan_curve_point((curve.0.len() + 1) as u8, 0, 0.0)?;
+            self.set_hwmon_fan_curve_point((curve.0.len() + 1) as u8, 0, 0.0, fans)?;
         }
 
         Ok(())
     }
 
+    /// A frontend method to set a fan curve point.
+    /// The inputs are in the LACT form.
+    ///
+    /// The `point` is the point index;
+    /// the `temperature` is the temperature to set, in degrees Celsius;
+    /// the `speed` is a float from 0 to 1, where 1 mean full speed;
+    /// the `fans` is for how many fans you want to apply the curve
     #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
     fn set_hwmon_fan_curve_point(
         &self,
         point: u8,
         temperature: i32,
         speed: f32,
+        fans: u8,
     ) -> Result<(), Error> {
         if point < 1 {
             bail!("The point must be higher than 0");
@@ -644,8 +652,6 @@ impl IntelGpuController {
 
         let temp: u32 = (temperature * 1000) as u32;
         let pwm: u8 = (speed * 255.0) as u8;
-
-        let fans: u8 = self.get_hwmon_fans_amount();
 
         for fan_index in 1..=fans {
             debug!(
@@ -667,6 +673,50 @@ impl IntelGpuController {
 
         Ok(())
     }
+
+    // if we need to set specific points in the future
+    // #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+    // fn set_hwmon_fan_curve_point(
+    //     &self,
+    //     point: u8,
+    //     temperature: i32,
+    //     speed: f32,
+    // ) -> Result<(), Error> {
+    //     if point < 1 {
+    //         bail!("The point must be higher than 0");
+    //     }
+    //     if temperature < 0 {
+    //         bail!("The temperature can not be negative");
+    //     }
+    //     if speed < 0.0 {
+    //         bail!("The speed can not be negative");
+    //     }
+    //
+    //     let temp: u32 = (temperature * 1000) as u32;
+    //     let pwm: u8 = (speed * 255.0) as u8;
+    //
+    //     let fans: u8 = self.get_hwmon_fans_amount();
+    //
+    //     for fan_index in 1..=fans {
+    //         debug!(
+    //             "Writing speed {}, temperature {}, to fan index {}, curve point {}",
+    //             pwm, temp, fan_index, point
+    //         );
+    //
+    //         self.write_hwmon_file(
+    //             &[&format!("pwm{fan_index}_auto_point{point}_temp")],
+    //             &temp.to_string(),
+    //         )
+    //         .context("Could not set the temperature for a point in the curve")?;
+    //         self.write_hwmon_file(
+    //             &[&format!("pwm{fan_index}_auto_point{point}_pwm")],
+    //             &pwm.to_string(),
+    //         )
+    //         .context("Could not set the RPM for a point in the curve")?;
+    //     }
+    //
+    //     Ok(())
+    // }
 
     fn is_valid_fan_curve(&self, curve: &FanCurve) -> anyhow::Result<(), Error> {
         if curve.0.is_empty()
