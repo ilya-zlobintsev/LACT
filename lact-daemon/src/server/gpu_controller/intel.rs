@@ -1034,6 +1034,12 @@ impl GpuController for IntelGpuController {
 /// - and they are the same speed and 1C and 2C, we return only the first point;
 /// - and they are the same speed, 1C from each other, the user specified only one point and that
 ///   point matches the first point of hwmon, then we return only the first point.
+///   Examples:
+///     <ul>
+///         <li>hwmon curve: (10, 0.2) (11, 0.2); user curve: (10, 0.2); output: (10, 0.2)</li>
+///         <li>hwmon curve: (20, 0.3) (21, 0.3); user curve: (20, 0.3); output: (20, 0.3)</li>
+///         <li>hwmon curve: (30, 0.4) (31, 0.5); user curve: (30, 0.4); output: (30, 0.3) (31, 0.5)</li>
+///     </ul>
 ///
 /// We also remove disabled points (points that the speed and temperature are both 0).
 ///
