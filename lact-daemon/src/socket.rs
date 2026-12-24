@@ -4,7 +4,8 @@ use nix::{
     unistd::{Gid, Group, User, chown, getuid},
 };
 use std::{
-    env, fs,
+    env, fs, io,
+    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     str::FromStr,
 };
@@ -41,12 +42,20 @@ pub fn listen() -> anyhow::Result<(UnixListener, PathBuf)> {
     let socket_path = get_socket_path();
 
     if socket_path.exists() {
-        return Err(anyhow!(
-            "Socket {} already exists. \
-            This probably means that another instance of lact-daemon is currently running. \
-            If you are sure that this is not the case, please remove the file",
-            socket_path.display()
-        ));
+        match UnixStream::connect(&socket_path) {
+            Err(err) if err.kind() == io::ErrorKind::ConnectionRefused => {
+                info!("removing stale socket {}", socket_path.display());
+                fs::remove_file(&socket_path).context("Could not remove stale socket")?;
+            }
+            _ => {
+                return Err(anyhow!(
+                    "Socket {} already exists. \
+                    This probably means that another instance of lact-daemon is currently running. \
+                    If you are sure that this is not the case, please remove the file",
+                    socket_path.display()
+                ));
+            }
+        }
     }
 
     let socket_mask = Mode::S_IXUSR | Mode::S_IXGRP | Mode::S_IRWXO;
