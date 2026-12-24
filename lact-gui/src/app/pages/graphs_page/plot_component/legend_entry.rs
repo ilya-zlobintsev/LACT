@@ -4,7 +4,7 @@ use gtk::prelude::{
 use plotters::style::RGBAColor;
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
-use crate::app::graphs_window::plot::LegendLabel;
+use crate::app::pages::graphs_page::plot::LegendLabel;
 
 pub struct LegendEntry {
     text: Arc<str>,

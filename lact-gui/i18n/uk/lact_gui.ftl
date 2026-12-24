@@ -36,7 +36,6 @@ amd-cache-desc =
 nvidia-cache-desc = { $size } L{ $level }
 cache-data = Дані
 monitoring-section = Моніторинг
-fan-control-section = Управління вентилятором
 temperatures = Температури
 oc-missing-fan-control-warning = Увага: Підтримка розгону вимкнена, функція керування вентиляторами недоступна.
 fan-speed = Швидкість вентилятора

@@ -338,7 +338,7 @@ impl relm4::SimpleComponent for GpuStatsSection {
                         set_value: formatting::fmt_fan_speed(&model.stats, true)
                             .unwrap_or_else(|| fl!(I18N, "no-fan-detected")),
                         #[watch]
-                        set_level_value: model.stats.fan.pwm_current.map(|pwm| pwm as f64 / u8::MAX as f64).unwrap_or(0.0),
+                        set_level_value: model.stats.fan.pwm_current.map(f64::from).unwrap_or(0.0),
                     } -> fan_speed_item: gtk::FlowBoxChild {
                         #[watch]
                         set_visible: model.shows(GpuStat::FanSpeed),

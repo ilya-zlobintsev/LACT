@@ -1,3 +1,5 @@
+use crate::app::pages::PageId;
+
 use super::profiles::profile_rule_window::{
     ProfileRuleWindowMsg, profile_rule_row::ProfileRuleRowMsg,
 };
@@ -22,7 +24,7 @@ pub enum AppMsg {
     SettingsChanged,
     ResetClocks,
     ResetPmfw,
-    ShowGraphsWindow,
+    SelectPage(PageId),
     DumpVBios,
     DebugSnapshot,
     ShowPreferencesDialog,

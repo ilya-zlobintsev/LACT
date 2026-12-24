@@ -472,7 +472,7 @@ expression: device_info
         }
       },
       "pwm_current": 89,
-      "pwm_max": 254,
+      "pwm_max": 255,
       "pwm_min": 89,
       "speed_current": 868,
       "speed_max": 3300,

@@ -1,7 +1,7 @@
 use crate::{
     I18N,
     app::{
-        APP_BROKER, graphs_window::plot::PlotColorScheme, msg::AppMsg,
+        APP_BROKER, msg::AppMsg, pages::graphs_page::plot::PlotColorScheme,
         utils::formatting::fmt_value_with_unit,
     },
 };

@@ -98,6 +98,8 @@ pub struct ClocksConfiguration {
     pub nvidia_gpu_vf_curve: IndexMap<u8, NvidiaCurvePoint>,
     pub voltage_offset: Option<i32>,
     pub voltage_boost: Option<i32>,
+    #[serde(default, skip_serializing_if = "NvidiaClockDomainsConfig::is_empty")]
+    pub nvidia_clock_domains: NvidiaClockDomainsConfig,
 }
 
 impl ClocksConfiguration {
@@ -161,6 +163,21 @@ pub struct NvidiaCurvePoint {
     pub voltage: Option<u32>,
 }
 
+#[skip_serializing_none]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct NvidiaClockDomainsConfig {
+    pub xbar_clock_offset: Option<i32>,
+    pub sys_clock_offset: Option<i32>,
+    pub xbar_voltage_offset: Option<i32>,
+    pub sys_voltage_offset: Option<i32>,
+}
+
+impl NvidiaClockDomainsConfig {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 mod int_map {
     use indexmap::IndexMap;
     use serde::{Deserialize, Deserializer, de::Error};
@@ -208,33 +225,17 @@ impl Default for FanCurve {
 }
 
 #[skip_serializing_none]
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct FanControlSettings {
     #[serde(default)]
     pub mode: FanControlMode,
-    #[serde(default = "default_fan_static_speed")]
-    pub static_speed: f32,
+    pub static_speed: Option<f32>,
     pub temperature_key: Option<TemperatureKey>,
-    pub interval_ms: u64,
-    pub curve: FanCurve,
+    pub interval_ms: Option<u64>,
+    pub curve: Option<FanCurve>,
     pub spindown_delay_ms: Option<u64>,
     pub change_threshold: Option<u64>,
     pub auto_threshold: Option<u64>,
-}
-
-impl Default for FanControlSettings {
-    fn default() -> Self {
-        Self {
-            mode: FanControlMode::default(),
-            static_speed: default_fan_static_speed(),
-            temperature_key: None,
-            interval_ms: 500,
-            curve: FanCurve(default_fan_curve()),
-            spindown_delay_ms: None,
-            change_threshold: None,
-            auto_threshold: None,
-        }
-    }
 }
 
 pub fn default_fan_static_speed() -> f32 {

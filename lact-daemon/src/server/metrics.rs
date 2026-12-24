@@ -272,7 +272,7 @@ fn collect_metrics<'a>(
     }
 
     if let Some(fan_pwm) = stats.fan.pwm_current {
-        let percent = f64::from(fan_pwm) / f64::from(u8::MAX) * 100.0;
+        let percent = f64::from(fan_pwm) * 100.0;
 
         metrics.push(make_metric(
             "lact_gpu_fan_percent",

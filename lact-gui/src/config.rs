@@ -1,6 +1,5 @@
 use crate::app::{
-    graphs_window::stat::StatType,
-    pages::PageId,
+    pages::{PageId, graphs_page::stat::StatType},
     utils::{color_scheme::AppColorScheme, styles::AppTheme},
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -32,6 +31,8 @@ pub struct UiConfig {
     pub color_scheme: AppColorScheme,
     #[serde(default)]
     pub experimental_nvidia_pstate_offsets: bool,
+    #[serde(default)]
+    pub experimental_nvidia_clock_domains: bool,
     pub language: Option<String>,
     pub window_size: Option<WindowSize>,
 }
@@ -48,6 +49,7 @@ impl Default for UiConfig {
             theme: AppTheme::Automatic,
             color_scheme: AppColorScheme::default(),
             experimental_nvidia_pstate_offsets: false,
+            experimental_nvidia_clock_domains: false,
             language: None,
             window_size: None,
         }

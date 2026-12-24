@@ -1,7 +1,7 @@
 mod driver;
 pub mod nvapi;
 
-use super::{CommonControllerInfo, FanControlHandle, GpuController};
+use super::{CommonControllerInfo, DEFAULT_FAN_INTERVAL_MS, FanControlHandle, GpuController};
 use crate::{
     bindings::nvidia::NvPhysicalGpuHandle,
     server::gpu_controller::{
@@ -9,7 +9,8 @@ use crate::{
         nvidia::nvapi::{
             CLOCK_CLIENT_CLK_VF_POINT_TYPE_PROG, ClockClientClkVfPointInfoV1,
             ClockClientClkVfPointsControlV1, ClockClientClkVfPointsInfoV1,
-            ClockClientClkVfPointsStatusV3, NvApiThermChannelInfo, NvGpuClockDomainId,
+            ClockClientClkVfPointsStatusV3, ClockClkDomainInfoV4, ClockClkDomainsControlV2,
+            ClockClkDomainsInfoV4, NvApiThermChannelInfo, NvGpuClockDomainId,
         },
     },
 };
@@ -24,18 +25,18 @@ use indexmap::IndexMap;
 use lact_schema::{
     ActivePowerStates, CacheInfo, ClocksInfo, ClocksTable, ClockspeedStats, DeviceApiInfo,
     DeviceFlag, DeviceInfo, DeviceStats, DeviceType, DrmInfo, DrmMemoryInfo, FanControlMode,
-    FanStats, IntelDrmInfo, LinkInfo, NvidiaClockOffset, NvidiaClocksTable, NvidiaThermalInfo,
-    NvidiaVfPoint, NvidiaVoltageBoost, PmfwInfo, PowerState, PowerStates, PowerStats, ProcessInfo,
-    ProcessList, ProcessType, ProcessUtilizationType, TemperatureEntry, TemperatureKey,
-    VoltageStats, VramStats,
-    config::{FanControlSettings, FanCurve, GpuConfig, NvidiaCurvePoint},
+    FanStats, IntelDrmInfo, LinkInfo, NvidiaClockDomains, NvidiaClockOffset, NvidiaClocksTable,
+    NvidiaThermalInfo, NvidiaVfPoint, NvidiaVoltageBoost, NvidiaVoltageOffset, PmfwInfo,
+    PowerState, PowerStates, PowerStats, ProcessInfo, ProcessList, ProcessType,
+    ProcessUtilizationType, TemperatureEntry, TemperatureKey, VoltageStats, VramStats,
+    config::{FanControlSettings, FanCurve, GpuConfig, NvidiaClockDomainsConfig, NvidiaCurvePoint},
 };
 use nvapi::NvApi;
 use nvml_wrapper::{
     Device, Nvml,
     bitmasks::device::{PowerMizerModes, ThrottleReasons},
     enum_wrappers::device::{Clock, PerformanceState, TemperatureSensor, TemperatureThreshold},
-    enums::device::{GpuLockedClocksSetting, PowerMizerMode, UsedGpuMemory},
+    enums::device::{DeviceArchitecture, GpuLockedClocksSetting, PowerMizerMode, UsedGpuMemory},
     error::NvmlError,
 };
 use std::{
@@ -58,6 +59,8 @@ const SUPPORTED_UTIL_TYPES: &[ProcessUtilizationType] = &[
 ];
 
 const VOLTAGE_BOOST_RANGE: RangeInclusive<i32> = 0..=100;
+// the driver doesn't report an allowed voltage offset range, should be more than enough
+const DOMAIN_VOLTAGE_OFFSET_RANGE_MV: RangeInclusive<i32> = -250..=250;
 
 pub struct NvidiaGpuController {
     nvml: Rc<Nvml>,
@@ -77,6 +80,7 @@ pub struct NvidiaGpuController {
     // Check if reset is needed to avoid unnecessarily going to nvapi
     vf_curve_written: Cell<bool>,
     voltage_boost_written: Cell<bool>,
+    clock_domain_offsets_written: Cell<bool>,
 }
 
 impl NvidiaGpuController {
@@ -157,6 +161,7 @@ impl NvidiaGpuController {
             last_applied_vram_locked_clocks: RefCell::new(None),
             vf_curve_written: Cell::new(false),
             voltage_boost_written: Cell::new(false),
+            clock_domain_offsets_written: Cell::new(false),
         })
     }
 
@@ -199,10 +204,17 @@ impl NvidiaGpuController {
         // Stop existing task to re-apply new curve
         self.stop_fan_control().await?;
 
+        let key = settings.temperature_key.unwrap_or_default();
         let device = self.device();
-        device
-            .temperature(TemperatureSensor::Gpu)
-            .context("Could not read temperature")?;
+        let arch = device.architecture()?;
+
+        let nvapi = self.nvapi.clone().context("NvApi is not available")?;
+        let nvapi_thermals = self.nvapi_thermals_info;
+
+        unsafe {
+            read_curve_temp(&nvapi, nvapi_thermals.as_ref(), &device, &arch, &key)
+                .context("Could not read temperature")?;
+        }
 
         let fan_count = device.num_fans().context("Could not read fan count")?;
         if fan_count == 0 {
@@ -217,6 +229,7 @@ impl NvidiaGpuController {
         let notify = Rc::new(Notify::new());
         let task_notify = notify.clone();
 
+        let interval_ms = settings.interval_ms.unwrap_or(DEFAULT_FAN_INTERVAL_MS);
         let nvml = self.nvml.clone();
         let pci_slot_id = self.common.pci_slot_name.clone();
         debug!("spawning new fan control task");
@@ -229,7 +242,7 @@ impl NvidiaGpuController {
             let mut last_pwm = (None, Instant::now());
             let mut last_temp = 0;
 
-            let interval = Duration::from_millis(settings.interval_ms);
+            let interval = Duration::from_millis(interval_ms);
             let spindown_delay = Duration::from_millis(settings.spindown_delay_ms.unwrap_or(0));
             #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
             let change_threshold = settings.change_threshold.unwrap_or(0) as i32;
@@ -244,10 +257,22 @@ impl NvidiaGpuController {
                     () = task_notify.notified() => break,
                 }
 
+                let started_at = Instant::now();
                 #[allow(clippy::cast_possible_wrap)]
-                let current_temp = device
-                    .temperature(TemperatureSensor::Gpu)
-                    .expect("Could not read temperature") as i32;
+                let result = unsafe {
+                    read_curve_temp(&nvapi, nvapi_thermals.as_ref(), &device, &arch, &key)
+                };
+                let current_temp = match result {
+                    Ok(value) => value,
+                    Err(err) => {
+                        error!("temperature could not be read: {err}, disabling fan control");
+                        break;
+                    }
+                };
+                trace!(
+                    "read sensor {key} in {}us",
+                    started_at.elapsed().as_micros()
+                );
 
                 if (last_temp - current_temp).abs() < change_threshold {
                     trace!(
@@ -315,10 +340,7 @@ impl NvidiaGpuController {
 
         *notify_guard = Some((notify, handle));
 
-        debug!(
-            "started fan control with interval {}ms",
-            settings.interval_ms
-        );
+        debug!("started fan control with interval {interval_ms}ms");
 
         Ok(())
     }
@@ -484,6 +506,7 @@ impl NvidiaGpuController {
 
         Ok(NvidiaVoltageBoost {
             current: current.into(),
+            default: 0,
             min: *VOLTAGE_BOOST_RANGE.start(),
             max: *VOLTAGE_BOOST_RANGE.end(),
         })
@@ -525,6 +548,78 @@ impl NvidiaGpuController {
         Ok(())
     }
 
+    fn get_clock_domain_offsets(
+        &self,
+        nvapi: &nvapi::NvApi,
+        handle: NvPhysicalGpuHandle,
+    ) -> anyhow::Result<
+        Option<(
+            ClockClkDomainsInfoV4,
+            ClockClkDomainsControlV2,
+            NvidiaClockDomains,
+        )>,
+    > {
+        let arch = self.device().architecture()?;
+        if arch.as_c() < DeviceArchitecture::Ampere.as_c() {
+            return Ok(None);
+        }
+
+        let info = unsafe { nvapi.clock_clk_domains_get_info(handle)? };
+        let control = unsafe { nvapi.clock_clk_domains_get_control(handle, info.domain_mask)? };
+
+        Ok(build_clock_domain_offsets(&info, &control, &arch)
+            .map(|domains| (info, control, domains)))
+    }
+
+    fn apply_clock_domain_offsets(&self, domains: NvidiaClockDomainsConfig) -> anyhow::Result<()> {
+        let (nvapi, handle) = self.nvapi.as_ref().context("NvAPI not available")?;
+        let (info, control, available) = self
+            .get_clock_domain_offsets(nvapi, *handle)?
+            .context("XBAR/SYS clock domain offsets are not supported on this GPU")?;
+        let request = build_clock_domains_control(&info, control, &available, domains)?;
+
+        debug!(
+            "applying clock domain offsets (mask {:#x}): xbar_clock={:?}, xbar_voltage={:?}, sys_clock={:?}, sys_voltage={:?}",
+            request.domain_mask,
+            domains.xbar_clock_offset,
+            domains.xbar_voltage_offset,
+            domains.sys_clock_offset,
+            domains.sys_voltage_offset,
+        );
+
+        unsafe {
+            nvapi.clock_clk_domains_set_control(*handle, request)?;
+        }
+        self.clock_domain_offsets_written.set(true);
+
+        verify_clock_domains_control(
+            &info,
+            &unsafe { nvapi.clock_clk_domains_get_control(*handle, info.domain_mask) }
+                .context("Could not verify clock domain offsets")?,
+            domains,
+        )?;
+
+        Ok(())
+    }
+
+    fn reset_clock_domain_offsets(&self) -> anyhow::Result<()> {
+        let (nvapi, handle) = self.nvapi.as_ref().context("NvAPI not available")?;
+        if let Some((info, control, available)) = self.get_clock_domain_offsets(nvapi, *handle)?
+            && let Some(request) = build_clock_domains_reset_control(&info, control, &available)
+        {
+            debug!(
+                "resetting clock domain offsets (mask {:#x})",
+                request.domain_mask
+            );
+            unsafe {
+                nvapi.clock_clk_domains_set_control(*handle, request)?;
+            }
+        }
+        self.clock_domain_offsets_written.set(false);
+
+        Ok(())
+    }
+
     fn reset_target_temp(&self) -> anyhow::Result<()> {
         if let Some(initial) = self.initial_target_temp {
             let device = self.device();
@@ -543,6 +638,45 @@ impl NvidiaGpuController {
         }
 
         Ok(())
+    }
+}
+
+unsafe fn read_curve_temp(
+    (nvapi, handle): &(Rc<NvApi>, NvPhysicalGpuHandle),
+    thermals_info: Option<&NvApiThermChannelInfo>,
+    device: &Device<'_>,
+    arch: &DeviceArchitecture,
+    key: &TemperatureKey,
+) -> anyhow::Result<i32> {
+    match key {
+        TemperatureKey::Edge => Ok(device.temperature(TemperatureSensor::Gpu)?.try_into()?),
+        TemperatureKey::Junction => unsafe {
+            let thermals_info = thermals_info
+                .as_ref()
+                .context("No NvApi thermals info found")?;
+            let thermals = nvapi.therm_channel_get_status(*handle, thermals_info.mask())?;
+
+            nvapi
+                .read_hotspot(
+                    &thermals,
+                    thermals_info.hotspot_channel(),
+                    *handle,
+                    Some(arch),
+                )
+                .context("Could not read hotspot")
+        },
+        TemperatureKey::Mem => unsafe {
+            let thermals_info = thermals_info
+                .as_ref()
+                .context("No NvApi thermals info found")?;
+            let thermals = nvapi.therm_channel_get_status(*handle, thermals_info.mask())?;
+
+            thermals_info
+                .vram_channel()
+                .and_then(|channel| thermals.get_value(channel))
+                .context("Could not read memory temp")
+        },
+        TemperatureKey::Other(name) => bail!("Sensor '{name}' is not supported for fan control"),
     }
 }
 
@@ -648,6 +782,246 @@ fn point_count_from_mask(mask: [u32; 8]) -> usize {
     let count: usize = mask.iter().map(|i| i.count_ones() as usize).sum();
     assert!(u8::try_from(count).is_ok());
     count
+}
+
+fn find_clock_domain(
+    info: &ClockClkDomainsInfoV4,
+    domain_id: NvGpuClockDomainId,
+) -> Option<(usize, &ClockClkDomainInfoV4)> {
+    (0..32).find_map(|index| {
+        if info.domain_mask & (1 << index) == 0 {
+            return None;
+        }
+        let domain = &info.domains[index];
+        (domain.domain_id == domain_id as u32).then_some((index, domain))
+    })
+}
+
+fn build_clock_domain_offsets(
+    info: &ClockClkDomainsInfoV4,
+    control: &ClockClkDomainsControlV2,
+    arch: &DeviceArchitecture,
+) -> Option<NvidiaClockDomains> {
+    let mut domains = NvidiaClockDomains::default();
+
+    for domain_id in [NvGpuClockDomainId::Xbar, NvGpuClockDomainId::Sys] {
+        let Some((index, domain)) = find_clock_domain(info, domain_id) else {
+            continue;
+        };
+
+        let Some((min_mhz, max_mhz)) = domain.freq_offset_range_mhz() else {
+            debug!(
+                "unsupported {domain_id} clock domain type {:#x}",
+                domain.type_
+            );
+            continue;
+        };
+
+        let Some(freq_offset_khz) = control.domains[index].freq_offset_khz(domain.type_) else {
+            continue;
+        };
+
+        let clock_offset = NvidiaClockOffset {
+            current: freq_offset_khz / 1000,
+            default: 0,
+            min: min_mhz,
+            max: max_mhz,
+        };
+        let voltage_offset = (arch.as_c() >= DeviceArchitecture::Blackwell.as_c())
+            .then(|| control.domains[index].rail1_voltage_offset_uv(domain.type_))
+            .flatten()
+            .map(|voltage_offset_uv| NvidiaVoltageOffset {
+                current: voltage_offset_uv / 1000,
+                default: 0,
+                min: *DOMAIN_VOLTAGE_OFFSET_RANGE_MV.start(),
+                max: *DOMAIN_VOLTAGE_OFFSET_RANGE_MV.end(),
+            });
+
+        match domain_id {
+            NvGpuClockDomainId::Xbar => {
+                domains.xbar_clock_offset = Some(clock_offset);
+                domains.xbar_voltage_offset = voltage_offset;
+            }
+            NvGpuClockDomainId::Sys => {
+                domains.sys_clock_offset = Some(clock_offset);
+                domains.sys_voltage_offset = voltage_offset;
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    (domains != NvidiaClockDomains::default()).then_some(domains)
+}
+
+fn clock_domain_offsets(
+    domains: NvidiaClockDomainsConfig,
+) -> [(NvGpuClockDomainId, Option<i32>, Option<i32>); 2] {
+    [
+        (
+            NvGpuClockDomainId::Xbar,
+            domains.xbar_clock_offset,
+            domains.xbar_voltage_offset,
+        ),
+        (
+            NvGpuClockDomainId::Sys,
+            domains.sys_clock_offset,
+            domains.sys_voltage_offset,
+        ),
+    ]
+}
+
+fn available_domain_offsets(
+    available: &NvidiaClockDomains,
+    domain_id: NvGpuClockDomainId,
+) -> (Option<NvidiaClockOffset>, Option<NvidiaVoltageOffset>) {
+    match domain_id {
+        NvGpuClockDomainId::Xbar => (available.xbar_clock_offset, available.xbar_voltage_offset),
+        NvGpuClockDomainId::Sys => (available.sys_clock_offset, available.sys_voltage_offset),
+        _ => unreachable!(),
+    }
+}
+
+fn build_clock_domains_control(
+    info: &ClockClkDomainsInfoV4,
+    mut control: ClockClkDomainsControlV2,
+    available: &NvidiaClockDomains,
+    domains: NvidiaClockDomainsConfig,
+) -> anyhow::Result<ClockClkDomainsControlV2> {
+    // SetControl's mask only selects modified entries, because fixed domains may reject SetControl
+    let mut set_mask = 0;
+
+    for (domain_id, freq_offset_mhz, voltage_offset_mv) in clock_domain_offsets(domains) {
+        if freq_offset_mhz.is_none() && voltage_offset_mv.is_none() {
+            continue;
+        }
+
+        let (index, domain) = find_clock_domain(info, domain_id)
+            .ok_or_else(|| anyhow!("{domain_id} clock domain is not available on this GPU"))?;
+        let (available_clock, available_voltage) = available_domain_offsets(available, domain_id);
+
+        if let Some(freq_mhz) = freq_offset_mhz {
+            let available_clock = available_clock
+                .ok_or_else(|| anyhow!("{domain_id} clock offset is not supported on this GPU"))?;
+            ensure!(
+                (available_clock.min..=available_clock.max).contains(&freq_mhz),
+                "Configured {domain_id} clock offset {freq_mhz}MHz is outside of the allowed range {}..={}",
+                available_clock.min,
+                available_clock.max
+            );
+            control.domains[index].set_freq_offset_khz(domain.type_, freq_mhz * 1000);
+        }
+
+        if let Some(voltage_mv) = voltage_offset_mv {
+            let available_voltage = available_voltage.ok_or_else(|| {
+                anyhow!("{domain_id} voltage offset is not supported on this GPU")
+            })?;
+            ensure!(
+                (available_voltage.min..=available_voltage.max).contains(&voltage_mv),
+                "Configured {domain_id} voltage offset {voltage_mv}mV is outside of the allowed range {}..={}",
+                available_voltage.min,
+                available_voltage.max
+            );
+            control.domains[index].set_rail1_voltage_offset_uv(domain.type_, voltage_mv * 1000);
+        }
+
+        set_mask |= 1 << index;
+    }
+
+    control.domain_mask = set_mask;
+    Ok(control)
+}
+
+fn verify_clock_domains_control(
+    info: &ClockClkDomainsInfoV4,
+    actual: &ClockClkDomainsControlV2,
+    domains: NvidiaClockDomainsConfig,
+) -> anyhow::Result<()> {
+    for (domain_id, freq_offset_mhz, voltage_offset_mv) in clock_domain_offsets(domains) {
+        if freq_offset_mhz.is_none() && voltage_offset_mv.is_none() {
+            continue;
+        }
+
+        let (index, domain) = find_clock_domain(info, domain_id)
+            .ok_or_else(|| anyhow!("{domain_id} clock domain is not available on this GPU"))?;
+
+        if let Some(freq_mhz) = freq_offset_mhz {
+            let actual_khz = actual.domains[index]
+                .freq_offset_khz(domain.type_)
+                .ok_or_else(|| {
+                    anyhow!(
+                        "Unsupported {domain_id} clock domain type {:#x}",
+                        domain.type_
+                    )
+                })?;
+            ensure!(
+                actual_khz == freq_mhz * 1000,
+                "{domain_id} clock offset was not applied: requested {freq_mhz}MHz, driver reports {}MHz",
+                actual_khz / 1000
+            );
+        }
+
+        if let Some(voltage_mv) = voltage_offset_mv {
+            let actual_uv = actual.domains[index]
+                .rail1_voltage_offset_uv(domain.type_)
+                .ok_or_else(|| {
+                    anyhow!(
+                        "Unsupported {domain_id} clock domain type {:#x}",
+                        domain.type_
+                    )
+                })?;
+            ensure!(
+                actual_uv == voltage_mv * 1000,
+                "{domain_id} voltage offset was not applied: requested {voltage_mv}mV, driver reports {}mV",
+                actual_uv / 1000
+            );
+        }
+    }
+
+    Ok(())
+}
+
+fn build_clock_domains_reset_control(
+    info: &ClockClkDomainsInfoV4,
+    mut control: ClockClkDomainsControlV2,
+    available: &NvidiaClockDomains,
+) -> Option<ClockClkDomainsControlV2> {
+    let mut set_mask = 0;
+
+    for domain_id in [NvGpuClockDomainId::Xbar, NvGpuClockDomainId::Sys] {
+        let Some((index, domain)) = find_clock_domain(info, domain_id) else {
+            continue;
+        };
+        let (available_clock, available_voltage) = available_domain_offsets(available, domain_id);
+
+        let mut modified = false;
+        if available_clock.is_some()
+            && control.domains[index]
+                .freq_offset_khz(domain.type_)
+                .is_some_and(|freq| freq != 0)
+        {
+            control.domains[index].set_freq_offset_khz(domain.type_, 0);
+            modified = true;
+        }
+        if available_voltage.is_some()
+            && control.domains[index]
+                .rail1_voltage_offset_uv(domain.type_)
+                .is_some_and(|voltage| voltage != 0)
+        {
+            control.domains[index].set_rail1_voltage_offset_uv(domain.type_, 0);
+            modified = true;
+        }
+
+        if modified {
+            set_mask |= 1 << index;
+        }
+    }
+
+    if set_mask == 0 {
+        None
+    } else {
+        control.domain_mask = set_mask;
+        Some(control)
+    }
 }
 
 fn average_fan_value<E>(
@@ -876,12 +1250,7 @@ impl GpuController for NvidiaGpuController {
         })
     }
 
-    #[allow(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::too_many_lines
-    )]
+    #[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
     fn get_stats(&self, gpu_config: Option<&GpuConfig>) -> DeviceStats {
         let device = self.device();
 
@@ -942,7 +1311,7 @@ impl GpuController for NvidiaGpuController {
                                     crit_hyst: None,
                                 },
                                 primary: true,
-                                display_only: true,
+                                display_only: false,
                             },
                         );
                     }
@@ -965,7 +1334,7 @@ impl GpuController for NvidiaGpuController {
                                     crit_hyst: None,
                                 },
                                 primary: true,
-                                display_only: true,
+                                display_only: false,
                             },
                         );
                     }
@@ -1016,7 +1385,7 @@ impl GpuController for NvidiaGpuController {
             (None, None)
         } else {
             let pwm_current = average_fan_value(num_fans, |idx| device.fan_speed(idx))
-                .map(|avg_speed| (f64::from(avg_speed) * 2.55) as u8);
+                .map(|avg_speed| (avg_speed as f32 / 100.0).min(1.0));
 
             let speed_current = average_fan_value(num_fans, |idx| device.fan_speed_rpm(idx));
 
@@ -1054,18 +1423,19 @@ impl GpuController for NvidiaGpuController {
             fan: FanStats {
                 control_enabled: gpu_config.is_some_and(|config| config.fan_control_enabled),
                 control_mode: fan_settings.map(|settings| settings.mode),
-                static_speed: fan_settings.map(|settings| settings.static_speed),
-                curve: fan_settings.map(|settings| settings.curve.0.clone()),
+                static_speed: fan_settings.and_then(|settings| settings.static_speed),
+                curve: fan_settings
+                    .and_then(|settings| settings.curve.as_ref().map(|curve| curve.0.clone())),
                 spindown_delay_ms: fan_settings.and_then(|settings| settings.spindown_delay_ms),
                 change_threshold: fan_settings.and_then(|settings| settings.change_threshold),
                 auto_threshold: fan_settings.and_then(|settings| settings.auto_threshold),
-                temperature_key: None,
+                temperature_key: fan_settings.and_then(|settings| settings.temperature_key.clone()),
                 speed_current,
                 speed_max: None,
                 speed_min: None,
                 pwm_current,
-                pwm_max: fan_range.map(|(_, max)| (f64::from(max) * 2.55).round() as u32),
-                pwm_min: fan_range.map(|(min, _)| (f64::from(min) * 2.55).round() as u32),
+                pwm_max: fan_range.map(|(_, max)| max as f32 / 100.0),
+                pwm_min: fan_range.map(|(min, _)| min as f32 / 100.0),
                 temperature_range: None,
                 pmfw_info: PmfwInfo::default(),
             },
@@ -1149,6 +1519,7 @@ impl GpuController for NvidiaGpuController {
                 if let Ok(offset) = device.clock_offset(*clock_type, *pstate) {
                     let mut offset = NvidiaClockOffset {
                         current: offset.clock_offset_mhz,
+                        default: 0,
                         min: offset.min_clock_offset_mhz,
                         max: offset.max_clock_offset_mhz,
                     };
@@ -1193,9 +1564,18 @@ impl GpuController for NvidiaGpuController {
             .inspect_err(|err| warn!("could not get voltage boost: {err:#}"))
             .ok();
 
+        let clock_domains = self.nvapi.as_ref().and_then(|(nvapi, handle)| {
+            self.get_clock_domain_offsets(nvapi, *handle)
+                .inspect_err(|err| warn!("could not get clock domain offsets: {err:#}"))
+                .ok()
+                .flatten()
+                .map(|(_, _, domains)| domains)
+        });
+
         let table = NvidiaClocksTable {
             gpu_offsets,
             mem_offsets,
+            clock_domains,
             gpu_locked_clocks: *self.last_applied_gpu_locked_clocks.borrow(),
             vram_locked_clocks: *self.last_applied_vram_locked_clocks.borrow(),
             gpu_clock_range,
@@ -1305,6 +1685,18 @@ impl GpuController for NvidiaGpuController {
                     .context("Could not apply VF curve")?;
             }
 
+            if !clocks.nvidia_clock_domains.is_empty()
+                && let Err(err) = self.apply_clock_domain_offsets(clocks.nvidia_clock_domains)
+            {
+                warn!("could not apply clock domain offsets: {err:#}");
+
+                if self.clock_domain_offsets_written.get()
+                    && let Err(err) = self.reset_clock_domain_offsets()
+                {
+                    warn!("could not reset clock domain offsets: {err:#}");
+                }
+            }
+
             if let Some(percent) = clocks.voltage_boost
                 && let Err(err) = self.apply_voltage_boost(percent)
             {
@@ -1329,7 +1721,10 @@ impl GpuController for NvidiaGpuController {
                             .context("Could not reset fan control")?;
 
                         #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
-                        let speed = (settings.static_speed * 100.0) as u32;
+                        let speed = (settings
+                            .static_speed
+                            .context("Static fan speed not provided")?
+                            * 100.0) as u32;
 
                         let fan_count = device.num_fans().context("Could not get fan count")?;
                         for fan in 0..fan_count {
@@ -1340,11 +1735,15 @@ impl GpuController for NvidiaGpuController {
                     }
 
                     FanControlMode::Curve => {
+                        let curve = settings.curve.as_ref().context("Fan curve not provided")?;
+                        if curve.0.is_empty() {
+                            bail!("Cannot use empty fan curve");
+                        }
                         let (min_speed, max_speed) = device
                             .min_max_fan_speed()
                             .context("Could not get fan speed range")?;
 
-                        for point in settings.curve.0.values() {
+                        for point in curve.0.values() {
                             #[allow(clippy::cast_possible_truncation)]
                             if !(min_speed..=max_speed).contains(&((*point * 100.0) as u32)) {
                                 bail!(
@@ -1354,7 +1753,7 @@ impl GpuController for NvidiaGpuController {
                             }
                         }
 
-                        self.start_curve_fan_control_task(settings.curve.clone(), settings.clone())
+                        self.start_curve_fan_control_task(curve.clone(), settings.clone())
                             .await?;
                     }
                 }
@@ -1439,6 +1838,11 @@ impl GpuController for NvidiaGpuController {
         if self.voltage_boost_written.get() {
             self.reset_voltage_boost()
                 .context("Could not reset voltage boost")?;
+        }
+
+        if self.clock_domain_offsets_written.get() {
+            self.reset_clock_domain_offsets()
+                .context("Could not reset clock domain offsets")?;
         }
 
         Ok(())

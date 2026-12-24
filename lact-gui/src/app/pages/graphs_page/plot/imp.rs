@@ -1,7 +1,6 @@
+use super::super::stat::{StatType, StatsData};
 use super::PlotColorScheme;
 use super::render_thread::{RenderRequest, RenderThread};
-use crate::app::graphs_window::stat::StatType;
-use crate::app::graphs_window::stat::StatsData;
 use glib::Properties;
 use gtk::gdk::MemoryTexture;
 use gtk::{glib, pango, prelude::*, subclass::prelude::*};
@@ -111,7 +110,7 @@ impl Plot {
 }
 #[cfg(feature = "bench")]
 mod benches {
-    use crate::app::graphs_window::{
+    use crate::app::pages::graphs_page::{
         plot::{
             PlotColorScheme,
             render_thread::{RenderRequest, process_request},
@@ -175,8 +174,8 @@ mod benches {
                 let stats = DeviceStats {
                     busy_percent: Some(3),
                     clockspeed: ClockspeedStats {
-                        gpu_clockspeed: Some(500),
-                        vram_clockspeed: Some(1000),
+                        gpu_clockspeed: Some(2500 / (sec as u64 % 5 + 1)),
+                        vram_clockspeed: Some(1000 / (sec as u64 % 5 + 1)),
                         target_gpu_clockspeed: None,
                         sensors: IndexMap::new(),
                     },
@@ -188,9 +187,9 @@ mod benches {
                     fan: FanStats {
                         control_enabled: false,
                         pmfw_info: PmfwInfo::default(),
-                        pwm_current: Some(0),
-                        pwm_max: Some(255),
-                        pwm_min: Some(0),
+                        pwm_current: Some(0.0),
+                        pwm_max: Some(1.0),
+                        pwm_min: Some(0.0),
                         speed_current: Some(0),
                         speed_max: Some(3400),
                         speed_min: Some(0),
@@ -222,7 +221,10 @@ mod benches {
                             display_only: false,
                         },
                     )]),
-                    voltage: VoltageStats::default(),
+                    voltage: VoltageStats {
+                        gpu: Some(1200 / (sec as u64 % 5 + 1)),
+                        sensors: HashMap::new(),
+                    },
                     vram: VramStats {
                         total: Some(17163091968),
                         used: Some(668274688),

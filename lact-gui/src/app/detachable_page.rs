@@ -11,15 +11,39 @@ use relm4::{
 
 const CONTENT_MAXIMUM_WIDTH: i32 = 1200;
 
+pub struct PageEntry {
+    pub id: PageId,
+    pub title: String,
+    pub content: gtk::Widget,
+    pub header_end: Option<gtk::Widget>,
+    pub clamped: bool,
+}
+
+impl PageEntry {
+    pub fn new(id: PageId, title: String, content: gtk::Widget) -> Self {
+        Self {
+            id,
+            title,
+            content,
+            header_end: None,
+            clamped: true,
+        }
+    }
+}
+
 pub struct DetachablePage {
     pub init: DetachablePageInit,
     detached: bool,
 }
 
+impl DetachablePage {
+    pub fn is_detached(&self) -> bool {
+        self.detached
+    }
+}
+
 pub struct DetachablePageInit {
-    pub id: PageId,
-    pub title: String,
-    pub content: gtk::Widget,
+    pub page: PageEntry,
     pub parent: adw::ApplicationWindow,
     pub sensitive: BoolBinding,
 }
@@ -50,9 +74,9 @@ impl relm4::Component for DetachablePage {
                 add_binding: (&model.init.sensitive, "sensitive"),
 
                 adw::Clamp {
-                    set_maximum_size: CONTENT_MAXIMUM_WIDTH,
-                    set_tightening_threshold: CONTENT_MAXIMUM_WIDTH,
-                    set_child: Some(&model.init.content),
+                    set_maximum_size: if model.init.page.clamped { CONTENT_MAXIMUM_WIDTH } else { i32::MAX },
+                    set_tightening_threshold: if model.init.page.clamped { CONTENT_MAXIMUM_WIDTH } else { i32::MAX },
+                    set_child: Some(&model.init.page.content),
                 },
             },
 
@@ -79,14 +103,17 @@ impl relm4::Component for DetachablePage {
             },
         },
 
+        #[name = "header_slot"]
+        gtk::Box {},
+
         #[name = "row"]
         gtk::ListBoxRow {
-            update_property: &[gtk::accessible::Property::Label(&model.init.title)],
+            update_property: &[gtk::accessible::Property::Label(&model.init.page.title)],
             #[wrap(Some)]
             set_child = &gtk::Box {
                 set_spacing: 5,
                 gtk::Label {
-                    set_label: &model.init.title,
+                    set_label: &model.init.page.title,
                     set_halign: gtk::Align::Start,
                     set_hexpand: true,
                 },
@@ -96,7 +123,7 @@ impl relm4::Component for DetachablePage {
                     set_tooltip_text: Some(&if model.detached {
                         fl!(I18N, "reattach-page")
                     } else {
-                        fl!(I18N, "detach-page", page = model.init.title.as_str())
+                        fl!(I18N, "detach-page", page = model.init.page.title.as_str())
                     }),
                     add_css_class: css::FLAT,
                     add_css_class: "page-detach-button",
@@ -107,7 +134,7 @@ impl relm4::Component for DetachablePage {
 
         #[name = "window"]
         adw::Window {
-            set_title: Some(&model.init.title),
+            set_title: Some(&model.init.page.title),
             set_default_width: DEFAULT_WINDOW_WIDTH,
             set_default_height: DEFAULT_WINDOW_HEIGHT,
             set_application: model.init.parent.application().as_ref(),
@@ -120,6 +147,7 @@ impl relm4::Component for DetachablePage {
 
             #[name = "toolbar"]
             adw::ToolbarView {
+                #[name = "detached_header"]
                 add_top_bar = &adw::HeaderBar {},
             },
         },
@@ -135,6 +163,12 @@ impl relm4::Component for DetachablePage {
             detached: false,
         };
         let widgets = view_output!();
+
+        if let Some(header_end) = &model.init.page.header_end {
+            header_end.add_binding(&model.init.sensitive, "sensitive");
+            widgets.header_slot.append(header_end);
+        }
+
         ComponentParts { model, widgets }
     }
 
@@ -157,6 +191,10 @@ impl relm4::Component for DetachablePage {
                 if !self.detached {
                     root.remove(&widgets.content);
                     widgets.toolbar.set_content(Some(&widgets.content));
+                    if let Some(header_end) = &self.init.page.header_end {
+                        widgets.header_slot.remove(header_end);
+                        widgets.detached_header.pack_end(header_end);
+                    }
                     // Focusing the first input would scroll the page back to that input.
                     GtkWindowExt::set_focus(&widgets.window, Some(&widgets.content));
                     self.detached = true;
@@ -167,6 +205,10 @@ impl relm4::Component for DetachablePage {
                 if self.detached {
                     widgets.toolbar.set_content(gtk::Widget::NONE);
                     root.append(&widgets.content);
+                    if let Some(header_end) = &self.init.page.header_end {
+                        widgets.detached_header.remove(header_end);
+                        widgets.header_slot.append(header_end);
+                    }
                     self.detached = false;
                 }
             }

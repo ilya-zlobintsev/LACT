@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn fmt_fan_speed_formats_rpm_and_percent_with_percent_in_text() {
         let mut stats = DeviceStats::default();
-        stats.fan.pwm_current = Some(128);
+        stats.fan.pwm_current = Some(0.5);
         stats.fan.speed_current = Some(3000);
 
         assert_eq!(
@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn fmt_fan_speed_formats_rpm_and_percent_without_percent_in_text() {
         let mut stats = DeviceStats::default();
-        stats.fan.pwm_current = Some(128);
+        stats.fan.pwm_current = Some(0.5);
         stats.fan.speed_current = Some(3000);
 
         assert_eq!(
@@ -245,7 +245,7 @@ mod tests {
     #[test]
     fn fmt_fan_speed_formats_percent_only_with_percent_in_text() {
         let mut stats = DeviceStats::default();
-        stats.fan.pwm_current = Some(255);
+        stats.fan.pwm_current = Some(1.0);
 
         assert_eq!(
             fmt_fan_speed(&stats, true),
@@ -256,7 +256,7 @@ mod tests {
     #[test]
     fn fmt_fan_speed_formats_percent_only_without_percent_in_text() {
         let mut stats = DeviceStats::default();
-        stats.fan.pwm_current = Some(255);
+        stats.fan.pwm_current = Some(1.0);
 
         assert_eq!(
             fmt_fan_speed(&stats, false),
