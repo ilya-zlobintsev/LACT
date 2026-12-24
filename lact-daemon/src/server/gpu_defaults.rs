@@ -1,5 +1,6 @@
 use crate::{server::gpu_controller::DynGpuController, socket::get_socket_path};
 use anyhow::Context;
+use nix::unistd::getuid;
 use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
 use std::{collections::BTreeMap, fs, path::PathBuf};
@@ -21,7 +22,7 @@ pub struct RecordedDefaults(BTreeMap<String, GpuDefaults>);
 impl RecordedDefaults {
     pub fn load() -> anyhow::Result<Self> {
         let path = get_path();
-        if cfg!(test) || !path.exists() {
+        if !should_persist() || !path.exists() {
             return Ok(Self::default());
         }
 
@@ -43,7 +44,7 @@ impl RecordedDefaults {
         }
 
         if self.0.len() != previous_len
-            && !cfg!(test)
+            && should_persist()
             && let Err(err) = self.save()
         {
             error!("could not save recorded GPU defaults: {err:#}");
@@ -53,6 +54,11 @@ impl RecordedDefaults {
     fn save(&self) -> anyhow::Result<()> {
         fs::write(get_path(), serde_json::to_string(&self.0)?).context("Could not write file")
     }
+}
+
+// Embedded daemon can't change settings
+fn should_persist() -> bool {
+    !cfg!(test) && getuid().is_root()
 }
 
 fn get_path() -> PathBuf {
