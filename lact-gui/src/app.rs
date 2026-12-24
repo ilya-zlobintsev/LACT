@@ -81,7 +81,13 @@ use relm4_components::{
     save_dialog::{SaveDialog, SaveDialogMsg, SaveDialogResponse, SaveDialogSettings},
 };
 use std::{
-    cell::Cell, fs, os::unix::net::UnixStream, path::PathBuf, rc::Rc, sync::Arc, time::Duration,
+    cell::Cell,
+    fs,
+    os::unix::net::UnixStream,
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 use tracing::{debug, error, info, trace, warn};
 use utils::ext::RelmDefaultLauchable;
@@ -181,129 +187,146 @@ impl AsyncComponent for AppModel {
                     #[wrap(Some)]
                     #[name = "root_box"]
                     set_child = &gtk::Box {
-                    set_orientation: gtk::Orientation::Vertical,
+                        set_orientation: gtk::Orientation::Vertical,
 
-                    #[name = "navbar"]
-                    adw::NavigationSplitView {
-                        set_expand: true,
-                        set_min_sidebar_width: 230.0,
-                        set_max_sidebar_width: 230.0,
-
-                        #[wrap(Some)]
-                        set_sidebar = &adw::NavigationPage {
-                            set_title: "LACT",
+                        #[name = "navbar"]
+                        adw::NavigationSplitView {
+                            set_expand: true,
+                            set_min_sidebar_width: 230.0,
+                            set_max_sidebar_width: 230.0,
 
                             #[wrap(Some)]
-                            #[name = "sidebar_view"]
-                            set_child = &adw::ToolbarView {
-                                add_top_bar = &adw::HeaderBar {
-                                    set_show_end_title_buttons: false,
-                                },
+                            set_sidebar = &adw::NavigationPage {
+                                set_title: "LACT",
 
                                 #[wrap(Some)]
-                                set_content = &gtk::Box {
-                                    set_orientation: gtk::Orientation::Vertical,
-                                    set_vexpand: true,
-                                    add_css_class: "main-sidebar-container",
-                                    add_binding: (&model.ui_sensitive, "sensitive"),
-
-                                    model.gpu_selector.widget().clone() {},
-
-                                    model.profile_selector.widget().clone() {},
-
-                                    model.page_navigation.widget(),
-
-                                    gtk::Box {
-                                        set_orientation: gtk::Orientation::Vertical,
-                                        set_spacing: 6,
-                                        set_margin_all: 8,
-                                        add_binding: (&model.settings_changed, "sensitive"),
-
-                                        gtk::Button {
-                                            set_label: &fl!(I18N, "apply-button"),
-                                            add_css_class: css::SUGGESTED_ACTION,
-                                            set_width_request: 150,
-                                            connect_clicked[sender] => move |_| {
-                                                sender.input(AppMsg::ApplyChanges);
-                                            },
-                                        },
-
-                                        gtk::Button {
-                                            set_label: &fl!(I18N, "revert-button"),
-                                            connect_clicked[sender] => move |_| {
-                                                sender.input(AppMsg::RevertChanges);
-                                            },
-                                        }
-                                    }
-                                },
-                            },
-                        },
-
-                        #[wrap(Some)]
-                        #[name = "content_page"]
-                        set_content = &adw::NavigationPage {
-
-                            #[wrap(Some)]
-                            set_child = &adw::ToolbarView {
-                                #[name = "content_header"]
-                                add_top_bar = &adw::HeaderBar {
-                                    pack_end = &gtk::MenuButton {
-                                        set_icon_name: "open-menu-symbolic",
-                                        set_tooltip_text: Some(&fl!(I18N, "menu")),
-                                        set_menu_model: Some(&app_menu),
-                                        add_binding: (&model.ui_sensitive, "sensitive"),
+                                #[name = "sidebar_view"]
+                                set_child = &adw::ToolbarView {
+                                    add_top_bar = &adw::HeaderBar {
+                                        set_show_end_title_buttons: false,
                                     },
 
-                                    pack_end = &model.page_navigation.widgets().header_stack.clone(),
-                                },
+                                    #[wrap(Some)]
+                                    set_content = &gtk::Box {
+                                        set_orientation: gtk::Orientation::Vertical,
+                                        set_vexpand: true,
+                                        add_css_class: "main-sidebar-container",
+                                        add_binding: (&model.ui_sensitive, "sensitive"),
 
-                                add_top_bar = &adw::Banner {
-                                    #[watch]
-                                    set_revealed: model.system_info.amdgpu_overdrive_enabled == Some(false) && model.device_driver == "amdgpu",
-                                    set_title: &fl!(I18N, "amd-oc-disabled"),
-                                    set_use_markup: true,
-                                    set_button_label: Some(&fl!(I18N, "enable-amd-oc")),
+                                        model.gpu_selector.widget().clone() {},
 
-                                    connect_button_clicked => AppMsg::ShowOverdriveDialog,
-                                },
+                                        model.profile_selector.widget().clone() {},
 
-                                add_top_bar = &adw::Banner {
-                                    set_title: &fl!(I18N, "reconnecting-to-daemon"),
-                                    add_binding: (&model.is_reconnecting, "revealed"),
-                                },
+                                        model.page_navigation.widget(),
 
-                                #[wrap(Some)]
-                                #[name = "root_stack"]
-                                set_content = &model.page_navigation.widgets().stack.clone() -> gtk::Stack {
-                                    add_binding: (&model.ui_sensitive, "sensitive"),
+                                        gtk::Box {
+                                            set_orientation: gtk::Orientation::Vertical,
+                                            set_spacing: 6,
+                                            set_margin_all: 8,
+                                            add_binding: (&model.settings_changed, "sensitive"),
 
-                                    add_named[Some(PageId::Crash.as_str())] = model.crash_page.widget(),
+                                            gtk::Button {
+                                                set_label: &fl!(I18N, "apply-button"),
+                                                add_css_class: css::SUGGESTED_ACTION,
+                                                set_width_request: 150,
+                                                connect_clicked[sender] => move |_| {
+                                                    sender.input(AppMsg::ApplyChanges);
+                                                },
+                                            },
 
-                                    set_visible_child_name: &CONFIG.read().selected_tab,
-                                    connect_visible_child_name_notify[content_page] => move |stack| {
-                                        if let Some(child) = stack.visible_child() {
-                                            let page = stack.page(&child);
-                                            content_page.set_title(&page.title().unwrap_or_default());
-
-                                            let name = stack.visible_child_name().unwrap().to_string();
-                                            if name != PageId::Crash.as_str() {
-                                                CONFIG.write().edit(|config| {
-                                                    config.selected_tab = name;
-                                                });
+                                            gtk::Button {
+                                                set_label: &fl!(I18N, "revert-button"),
+                                                connect_clicked[sender] => move |_| {
+                                                    sender.input(AppMsg::RevertChanges);
+                                                },
                                             }
                                         }
                                     },
                                 },
+                            },
+
+                            #[wrap(Some)]
+                            #[name = "content_page"]
+                            set_content = &adw::NavigationPage {
+
+                                #[wrap(Some)]
+                                set_child = &adw::ToolbarView {
+                                    #[name = "content_header"]
+                                    add_top_bar = &adw::HeaderBar {
+                                        pack_end = &gtk::MenuButton {
+                                            set_icon_name: "open-menu-symbolic",
+                                            set_tooltip_text: Some(&fl!(I18N, "menu")),
+                                            set_menu_model: Some(&app_menu),
+                                            add_binding: (&model.ui_sensitive, "sensitive"),
+                                        },
+
+                                        pack_end = &model.page_navigation.widgets().header_stack.clone(),
+                                    },
+
+                                    add_top_bar = &adw::Banner {
+                                        #[watch]
+                                        set_revealed: model.system_info.amdgpu_overdrive_enabled == Some(false) && model.device_driver == "amdgpu",
+                                        set_title: &fl!(I18N, "amd-oc-disabled"),
+                                        set_use_markup: true,
+                                        set_button_label: Some(&fl!(I18N, "enable-amd-oc")),
+
+                                        connect_button_clicked => AppMsg::ShowOverdriveDialog,
+                                    },
+
+                                    add_top_bar = &adw::Banner {
+                                        set_title: &fl!(I18N, "reconnecting-to-daemon"),
+                                        add_binding: (&model.is_reconnecting, "revealed"),
+                                    },
+
+                                    #[wrap(Some)]
+                                    #[name = "root_stack"]
+                                    set_content = &model.page_navigation.widgets().stack.clone() -> gtk::Stack {
+                                        add_binding: (&model.ui_sensitive, "sensitive"),
+
+                                        add_named[Some(PageId::Crash.as_str())] = model.crash_page.widget(),
+
+                                        set_visible_child_name: &CONFIG.read().selected_tab,
+                                        connect_visible_child_name_notify[content_page] => move |stack| {
+                                            if let Some(child) = stack.visible_child() {
+                                                let page = stack.page(&child);
+                                                content_page.set_title(&page.title().unwrap_or_default());
+
+                                                let name = stack.visible_child_name().unwrap().to_string();
+                                                if name != PageId::Crash.as_str() {
+                                                    CONFIG.write().edit(|config| {
+                                                        config.selected_tab = name;
+                                                    });
+                                                }
+                                            }
+                                        },
+                                    },
+                                }
                             }
-                        }
-                    },
-                }
-                }
+                        },
+                    }
+                },
             },
     }
 
     fn init_loading_widgets(root: Self::Root) -> Option<LoadingWidgets> {
         let loader_picture = loader::new();
+
+        root.connect_realize(|window| {
+            if let Some(clock) = window.frame_clock() {
+                let started_at = Rc::new(Cell::new(Instant::now()));
+                let before_started_at = started_at.clone();
+
+                clock.connect_before_paint(move |_| {
+                    before_started_at.set(Instant::now());
+                });
+                clock.connect_after_paint(move |_| {
+                    let elapsed = started_at.get().elapsed();
+                    if elapsed.as_millis() > 5 {
+                        debug!(?elapsed, "slow frame render");
+                    }
+                });
+            }
+        });
 
         view! {
             #[local]

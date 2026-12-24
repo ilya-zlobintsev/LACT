@@ -6,6 +6,7 @@ use crate::app::utils::formatting;
 use anyhow::Context;
 use cairo::{Context as CairoContext, ImageSurface};
 use gtk::gdk::MemoryTexture;
+use gtk::gdk::prelude::TextureExt;
 use indexmap::IndexSet;
 use plotters::prelude::*;
 use plotters::style::text_anchor::Pos;
@@ -15,8 +16,9 @@ use std::cmp::{self, max};
 use std::fmt::Write;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Instant;
 use thread_priority::{ThreadBuilderExt, ThreadPriority};
-use tracing::error;
+use tracing::{error, trace};
 
 #[allow(clippy::large_enum_variant)]
 enum Request {
@@ -107,7 +109,11 @@ impl RenderThread {
 
                     match current_request.take() {
                         Some(Request::Render(render_request)) => {
+                            let started_at = Instant::now();
                             process_request(render_request, last_texture, labels);
+                            let texture_size = last_texture.lock().ok().and_then(|lock| lock.as_ref().map(|texture| (texture.width(), texture.height())));
+
+                            trace!(elapsed = ?started_at.elapsed(), ?texture_size, "plot render request processed");
                         }
                         // Terminate the thread if a Terminate request is received.
                         Some(Request::Terminate) => break,
