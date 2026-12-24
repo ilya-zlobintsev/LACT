@@ -1,4 +1,5 @@
 mod cubic_spline;
+mod gbm;
 mod imp;
 mod render_thread;
 mod to_texture_ext;

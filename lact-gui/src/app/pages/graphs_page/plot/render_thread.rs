@@ -1,12 +1,13 @@
 use super::PlotColorScheme;
 use super::cubic_spline::cubic_spline_interpolation;
-use super::to_texture_ext::ToTextureExt;
+use crate::app::pages::graphs_page::plot::to_texture_ext::ToTextureExt;
 use crate::app::pages::graphs_page::stat::{StatType, StatsData};
 use crate::app::utils::formatting;
 use anyhow::Context;
 use cairo::{Context as CairoContext, ImageSurface};
-use gtk::gdk::MemoryTexture;
+use gtk::gdk::Texture;
 use gtk::gdk::prelude::TextureExt;
+use gtk::glib::object::Cast;
 use indexmap::IndexSet;
 use plotters::prelude::*;
 use plotters::style::text_anchor::Pos;
@@ -14,7 +15,7 @@ use plotters_cairo::CairoBackend;
 use relm4::tokio::sync::broadcast;
 use std::cmp::{self, max};
 use std::fmt::Write;
-use std::ops::{Deref, DerefMut};
+use std::ops::Deref;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 use thread_priority::{ThreadBuilderExt, ThreadPriority};
@@ -52,7 +53,7 @@ pub struct LegendLabel {
 #[derive(Default)]
 struct RenderThreadState {
     request_condition_variable: std::sync::Condvar,
-    last_texture: Mutex<Option<MemoryTexture>>,
+    last_texture: Mutex<Option<Texture>>,
     current_request: Mutex<Option<Request>>,
     labels: Mutex<Vec<LegendLabel>>,
 }
@@ -150,7 +151,7 @@ impl RenderThread {
 
     /// Return the last texture.
     /// Requests that weren't processed in time or resulted in error are dropped.
-    pub fn get_last_texture(&self) -> Option<MemoryTexture> {
+    pub fn get_last_texture(&self) -> Option<Texture> {
         self.state.last_texture.lock().unwrap().deref().clone()
     }
 
@@ -162,7 +163,7 @@ impl RenderThread {
 
 pub(super) fn process_request(
     render_request: RenderRequest,
-    last_texture: &Mutex<Option<MemoryTexture>>,
+    last_texture: &Mutex<Option<Texture>>,
     labels: &Mutex<Vec<LegendLabel>>,
 ) {
     // Create a new ImageSurface for Cairo rendering.
@@ -190,24 +191,22 @@ pub(super) fn process_request(
         Err(err) => error!("Failed to plot chart: {err:?}"),
     }
 
-    match (
-        surface.to_texture(),
-        last_texture.lock().unwrap().deref_mut(),
-    ) {
-        // Successfully generated a new texture, but the old texture is also there
-        (Some(texture), Some(last_texture)) => {
-            *last_texture = texture;
+    match super::gbm::surface_to_texture(&surface) {
+        Ok(texture) => {
+            *last_texture.lock().unwrap() = Some(texture);
         }
-        // If texture conversion failed, keep the old texture if it's present.
-        (None, None) => {
-            error!("Failed to convert cairo surface to gdk texture, not overwriting old one");
+        Err(err) => {
+            error!(
+                "Failed to write cairo surface to BufferObject: {err:#}, falling back to MemoryTexture"
+            );
+
+            let memory_texture = surface.to_texture();
+            if memory_texture.is_none() {
+                error!("Texture conversion fallback failed");
+            }
+            *last_texture.lock().unwrap() = memory_texture.map(|texture| texture.upcast());
         }
-        // Update the last texture, if The old texture wasn't ever generated (None),
-        // No matter the result of conversion
-        (result, last_texture) => {
-            *last_texture = result;
-        }
-    };
+    }
 }
 
 // Implement the default constructor for RenderThread using the `new` method.

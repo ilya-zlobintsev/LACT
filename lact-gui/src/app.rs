@@ -324,6 +324,7 @@ impl AsyncComponent for AppModel {
                     if elapsed.as_millis() > 5 {
                         debug!(?elapsed, "slow frame render");
                     }
+                    trace!(?elapsed, "frame render");
                 });
             }
         });
