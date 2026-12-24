@@ -2,7 +2,7 @@ use super::super::stat::{StatType, StatsData};
 use super::PlotColorScheme;
 use super::render_thread::{RenderRequest, RenderThread};
 use glib::Properties;
-use gtk::gdk::MemoryTexture;
+use gtk::gdk::Texture;
 use gtk::{glib, pango, prelude::*, subclass::prelude::*};
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -42,6 +42,9 @@ impl ObjectImpl for Plot {
         obj.set_height_request(250);
         obj.set_hexpand(true);
         obj.set_vexpand(true);
+
+        // This is required to be called from the main thread to populate the list
+        obj.display().dmabuf_formats();
     }
 }
 
@@ -100,7 +103,7 @@ impl WidgetImpl for Plot {
 }
 
 impl Plot {
-    pub fn get_last_texture(&self) -> Option<MemoryTexture> {
+    pub fn get_last_texture(&self) -> Option<Texture> {
         self.render_thread.get_last_texture()
     }
 
