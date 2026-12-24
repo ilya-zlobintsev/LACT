@@ -13,6 +13,7 @@ use crate::{
             ClockClkDomainsInfoV4, NvApiThermChannelInfo, NvGpuClockDomainId,
         },
     },
+    server::gpu_defaults::GpuDefaults,
 };
 use amdgpu_sysfs::{
     gpu_handle::{PowerLevelId, fan_control::FanInfo, power_profile_mode::PowerProfileModesTable},
@@ -1599,6 +1600,17 @@ impl GpuController for NvidiaGpuController {
 
     fn get_power_profile_modes(&self) -> anyhow::Result<PowerProfileModesTable> {
         Err(anyhow!("Not supported on Nvidia"))
+    }
+
+    fn defaults(&self) -> Option<GpuDefaults> {
+        self.initial_target_temp.map(|target_temp| GpuDefaults {
+            target_temp: Some(target_temp),
+            ..Default::default()
+        })
+    }
+
+    fn restore_defaults(&mut self, defaults: &GpuDefaults) {
+        self.initial_target_temp = defaults.target_temp;
     }
 
     fn vbios_dump(&self) -> anyhow::Result<Vec<u8>> {

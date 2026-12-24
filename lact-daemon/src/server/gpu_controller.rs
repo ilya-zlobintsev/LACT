@@ -17,6 +17,7 @@ use tokio::join;
 pub const VENDOR_NVIDIA: &str = "10DE";
 
 use crate::config::Config;
+use crate::server::gpu_defaults::GpuDefaults;
 use crate::server::handler::{AMD_DRM, INTEL_DRM};
 use crate::server::opencl::get_opencl_info;
 use crate::server::vulkan::get_vulkan_info;
@@ -84,6 +85,12 @@ pub trait GpuController {
     fn get_power_states(&self, gpu_config: Option<&GpuConfig>) -> PowerStates;
 
     fn reset_pmfw_settings(&self) {}
+
+    fn defaults(&self) -> Option<GpuDefaults> {
+        None
+    }
+
+    fn restore_defaults(&mut self, _defaults: &GpuDefaults) {}
 
     fn cleanup(&self) -> LocalBoxFuture<'_, ()> {
         async {}.boxed_local()
