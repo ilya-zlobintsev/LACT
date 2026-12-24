@@ -26,7 +26,8 @@ use lact_schema::{
     ActivePowerStates, AmdCacheInstance, AmdUmaCarveout, CacheInfo, CacheType, ClocksInfo,
     ClockspeedStats, DeviceApiInfo, DeviceFlag, DeviceInfo, DeviceStats, DeviceType, DrmInfo,
     FanControlMode, FanStats, LinkInfo, NvidiaThermalInfo, PmfwInfo, PowerState, PowerStates,
-    PowerStats, ProcessList, ProcessUtilizationType, TemperatureEntry, VoltageStats, VramStats,
+    PowerStats, ProcessList, ProcessUtilizationType, TemperatureEntry, TemperatureKey,
+    VoltageStats, VramStats,
     config::{ClocksConfiguration, FanControlSettings, FanCurve, GpuConfig},
 };
 #[cfg(feature = "display-info")]
@@ -237,6 +238,8 @@ impl AmdGpuController {
             .cloned()
             .context("This GPU has no monitor")?;
 
+        let temp_key = settings.temperature_key.unwrap_or_default().to_string();
+
         let temps = hw_mon.get_temps();
         match temps.len() {
             0 => return Err(anyhow!("GPU has no temperature reporting")),
@@ -246,14 +249,13 @@ impl AmdGpuController {
                 );
             }
             _ => {
-                if !temps.contains_key(&settings.temperature_key) {
+                if !temps.contains_key(&temp_key) {
                     return Err(anyhow!(
-                        "Sensor with name {} not found, available sensors: {}",
-                        settings.temperature_key,
+                        "Sensor with name {temp_key} not found, available sensors: {}",
                         temps
                             .keys()
-                            .map(String::as_str)
-                            .collect::<Vec<&str>>()
+                            .map(ToString::to_string)
+                            .collect::<Vec<String>>()
                             .join(",")
                     ));
                 }
@@ -280,7 +282,6 @@ impl AmdGpuController {
             // If the fan speed could was able to be set at least once
             let mut control_available = false;
 
-            let temp_key = settings.temperature_key.clone();
             let interval = Duration::from_millis(settings.interval_ms);
             let spindown_delay = Duration::from_millis(settings.spindown_delay_ms.unwrap_or(0));
             #[allow(clippy::cast_precision_loss)]
@@ -855,7 +856,7 @@ impl GpuController for AmdGpuController {
             .map(|percent| (f64::from(percent) * 2.55) as u32)
             .or_else(|| self.hw_mon_and_then(HwMon::get_fan_min_pwm).map(u32::from));
 
-        let mut temps: IndexMap<String, TemperatureEntry> = IndexMap::new();
+        let mut temps: IndexMap<TemperatureKey, TemperatureEntry> = IndexMap::new();
 
         if let Ok(hwmon) = self.first_hw_mon() {
             temps = hwmon
@@ -867,7 +868,7 @@ impl GpuController for AmdGpuController {
                         primary: true,
                         display_only: false,
                     };
-                    (name, entry)
+                    (TemperatureKey::from(name.as_str()), entry)
                 })
                 .collect();
 
@@ -896,7 +897,7 @@ impl GpuController for AmdGpuController {
                     && value != u16::MAX
                 {
                     temps.insert(
-                        label.to_owned(),
+                        TemperatureKey::Other(label.to_owned()),
                         TemperatureEntry {
                             value: Temperature {
                                 current: Some(f32::from(value)),
@@ -992,7 +993,7 @@ impl GpuController for AmdGpuController {
                 curve: fan_settings.map(|settings| settings.curve.0.clone()),
                 spindown_delay_ms: fan_settings.and_then(|settings| settings.spindown_delay_ms),
                 change_threshold: fan_settings.and_then(|settings| settings.change_threshold),
-                temperature_key: fan_settings.map(|settings| settings.temperature_key.clone()),
+                temperature_key: fan_settings.and_then(|settings| settings.temperature_key.clone()),
                 auto_threshold: None,
                 speed_current: self.hw_mon_and_then(HwMon::get_fan_current).or_else(|| {
                     metrics

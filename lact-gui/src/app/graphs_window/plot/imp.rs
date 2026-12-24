@@ -211,7 +211,7 @@ mod benches {
                         sensors: HashMap::new(),
                     },
                     temps: IndexMap::from([(
-                        "edge".to_owned(),
+                        "edge".into(),
                         TemperatureEntry {
                             value: Temperature {
                                 crit: Some(100.0),

@@ -13,7 +13,7 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 use i18n_embed_fl::fl;
 use indexmap::IndexMap;
-use lact_schema::{FanCurveMap, TemperatureEntry, default_fan_curve};
+use lact_schema::{FanCurveMap, TemperatureEntry, TemperatureKey, default_fan_curve};
 use plotters::{
     chart::ChartBuilder,
     prelude::{Circle, EmptyElement, IntoDrawingArea, Text},
@@ -94,8 +94,8 @@ pub(super) enum FanCurveFrameMsg {
 pub(super) struct CurveSetupMsg {
     pub curve: FanCurveMap,
     pub hw_based: bool,
-    pub current_temperatures: IndexMap<String, TemperatureEntry>,
-    pub temperature_key: Option<String>,
+    pub current_temperatures: IndexMap<TemperatureKey, TemperatureEntry>,
+    pub temperature_key: Option<TemperatureKey>,
     pub speed_range: RangeInclusive<f32>,
     pub temperature_range: RangeInclusive<f32>,
     // Non-PMFW only
@@ -283,14 +283,18 @@ impl relm4::Component for FanCurveFrame {
                 let selected_idx = msg
                     .temperature_key
                     .and_then(|current_key| temp_keys.iter().position(|key| *key == current_key))
-                    .or_else(|| temp_keys.iter().position(|key| key == "edge"))
+                    .or_else(|| {
+                        temp_keys
+                            .iter()
+                            .position(|key| *key == TemperatureKey::default())
+                    })
                     .or(if temp_keys.is_empty() { None } else { Some(0) });
 
                 while self.temp_keys.n_items() > 0 {
                     self.temp_keys.remove(0);
                 }
                 for key in temp_keys {
-                    self.temp_keys.append(&key);
+                    self.temp_keys.append(&key.to_string());
                 }
 
                 if let Some(idx) = selected_idx {
@@ -437,11 +441,11 @@ impl FanCurveFrame {
             .unwrap_or(DEFAULT_CHANGE_THRESHOLD)
     }
 
-    pub fn temperature_key(&self) -> Option<String> {
+    pub fn temperature_key(&self) -> Option<TemperatureKey> {
         if self.temp_keys_available() {
             self.temp_keys
                 .string(self.current_temp_key.value())
-                .map(|obj| obj.to_string())
+                .map(|obj| TemperatureKey::from(obj.as_str()))
         } else {
             None
         }
@@ -455,9 +459,7 @@ impl FanCurveFrame {
     }
 
     fn temp_keys_available(&self) -> bool {
-        !self.hw_based_fan_curve
-            && self.temp_keys.n_items() > 1
-            && self.adjustments.get(&CurveSetting::AutoThreshold).is_none() // Disable key selection on nvidia
+        !self.hw_based_fan_curve && self.temp_keys.n_items() > 1
     }
 
     fn edit_curve(&self, f: impl FnOnce(&mut Vec<(i32, f32)>), widgets: &FanCurveFrameWidgets) {

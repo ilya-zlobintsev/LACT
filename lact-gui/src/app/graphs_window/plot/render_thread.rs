@@ -220,7 +220,7 @@ const Y_AXIS_HEADROOM: f64 = 1.1;
 /// Round the value up to two significant digits.
 fn nice_upper_bound(value: f64) -> f64 {
     let magnitude = 10f64.powf(value.log10().floor() - 1.0);
-    (value / magnitude).ceil() * magnitude
+    ((value / magnitude).ceil() * magnitude).round()
 }
 
 /// Interpolate a series using a fixed number of points per spline segment.

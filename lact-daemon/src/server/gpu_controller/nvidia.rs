@@ -26,7 +26,8 @@ use lact_schema::{
     DeviceFlag, DeviceInfo, DeviceStats, DeviceType, DrmInfo, DrmMemoryInfo, FanControlMode,
     FanStats, IntelDrmInfo, LinkInfo, NvidiaClockOffset, NvidiaClocksTable, NvidiaThermalInfo,
     NvidiaVfPoint, NvidiaVoltageBoost, PmfwInfo, PowerState, PowerStates, PowerStats, ProcessInfo,
-    ProcessList, ProcessType, ProcessUtilizationType, TemperatureEntry, VoltageStats, VramStats,
+    ProcessList, ProcessType, ProcessUtilizationType, TemperatureEntry, TemperatureKey,
+    VoltageStats, VramStats,
     config::{FanControlSettings, FanCurve, GpuConfig, NvidiaCurvePoint},
 };
 use nvapi::NvApi;
@@ -899,7 +900,7 @@ impl GpuController for NvidiaGpuController {
             };
 
             temps.insert(
-                "GPU".to_owned(),
+                TemperatureKey::Edge,
                 TemperatureEntry {
                     value,
                     primary: true,
@@ -933,7 +934,7 @@ impl GpuController for NvidiaGpuController {
                         arch.as_ref(),
                     ) {
                         temps.insert(
-                            "GPU Hotspot".to_owned(),
+                            TemperatureKey::Junction,
                             TemperatureEntry {
                                 value: Temperature {
                                     current: Some(hotspot as f32),
@@ -956,7 +957,7 @@ impl GpuController for NvidiaGpuController {
                         .and_then(|channel| thermals.get_value(channel))
                     {
                         temps.insert(
-                            "VRAM".to_owned(),
+                            TemperatureKey::Mem,
                             TemperatureEntry {
                                 value: Temperature {
                                     current: Some(vram as f32),
@@ -973,7 +974,7 @@ impl GpuController for NvidiaGpuController {
                         Ok(sensors) => {
                             for (label, value) in sensors {
                                 temps.insert(
-                                    format!("VRAM Chip {label}"),
+                                    TemperatureKey::Other(format!("VRAM Chip {label}")),
                                     TemperatureEntry {
                                         value: Temperature {
                                             current: Some(value as f32),
