@@ -278,6 +278,11 @@ impl RenderRequest {
     pub fn draw(&self, cairo_context: &CairoContext) -> anyhow::Result<Vec<LegendLabel>> {
         let root = CairoBackend::new(cairo_context, (self.width, self.height))?.into_drawing_area();
 
+        // This is a workaround for plotters doing its own rounding of the surface size when using fractional scaling,
+        // which results in text rendering being more expensive due to cache invalidation of glyphs using slightly different sizes
+        root.present()?;
+        cairo_context.identity_matrix();
+
         let data_guard = self.data.read().unwrap();
 
         // Determine the start and end dates of the data series.
