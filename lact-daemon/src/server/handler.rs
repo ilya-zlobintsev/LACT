@@ -15,6 +15,7 @@ use crate::{
     server::{
         ClientContext,
         gpu_controller::{build_controller_info, init_controller},
+        gpu_defaults::RecordedDefaults,
         profiles,
         system::DAEMON_VERSION,
     },
@@ -102,6 +103,7 @@ type ProfileHoldSnapshot = Rc<RefCell<Option<(Option<Rc<str>>, bool)>>>;
 pub struct Handler {
     pub config: Rc<RwLock<Config>>,
     gpu_controllers: Rc<RwLock<BTreeMap<String, DynGpuController>>>,
+    recorded_defaults: Rc<RefCell<RecordedDefaults>>,
     confirm_config_tx: Rc<RefCell<Option<oneshot::Sender<ConfirmCommand>>>>,
     pub config_last_saved: Rc<Cell<Instant>>,
     profile_watcher_tx: Rc<RefCell<Option<mpsc::Sender<ProfileWatcherCommand>>>>,
@@ -188,6 +190,12 @@ impl<'a> Handler {
             }
         }
 
+        let mut recorded_defaults = RecordedDefaults::load().unwrap_or_else(|err| {
+            error!("could not load recorded GPU defaults: {err:#}");
+            RecordedDefaults::default()
+        });
+        recorded_defaults.sync(&mut controllers);
+
         let original_config_version = config.version;
         config.migrate_versions(&controllers);
         if config.version != original_config_version {
@@ -198,6 +206,7 @@ impl<'a> Handler {
 
         let handler = Self {
             gpu_controllers: Rc::new(RwLock::new(controllers)),
+            recorded_defaults: Rc::new(RefCell::new(recorded_defaults)),
             config: Rc::new(RwLock::new(config)),
             confirm_config_tx: Rc::new(RefCell::new(None)),
             config_last_saved: Rc::new(Cell::new(Instant::now())),
@@ -255,11 +264,15 @@ impl<'a> Handler {
         let base_path = drm_base_path();
         let pci_db = read_pci_db();
         match load_controllers(&base_path, &pci_db, &detached_ids, &config) {
-            Ok(new_controllers) => {
+            Ok(mut new_controllers) => {
                 info!(
                     "GPU list reloaded with {} devices, reapplying configuration",
                     new_controllers.len()
                 );
+
+                self.recorded_defaults
+                    .borrow_mut()
+                    .sync(&mut new_controllers);
 
                 for old_controller in controllers_guard.values() {
                     old_controller.cleanup().await;

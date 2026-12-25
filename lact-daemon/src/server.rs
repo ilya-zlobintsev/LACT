@@ -1,6 +1,7 @@
 #[cfg(feature = "display-info")]
 mod display;
 pub mod gpu_controller;
+mod gpu_defaults;
 pub mod handler;
 mod metrics;
 mod opencl;

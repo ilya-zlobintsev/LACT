@@ -6,6 +6,7 @@ use self::drm::DrmProvider;
 use self::drm::mock::MockDrmProvider;
 use self::drm::{i915::I915DrmProvider, xe::XeDrmProvider};
 use super::{CommonControllerInfo, GpuController};
+use crate::server::gpu_defaults::GpuDefaults;
 use crate::{
     bindings::intel::IntelDrm,
     server::gpu_controller::common::fdinfo::{self, DrmUtilMap},
@@ -994,6 +995,17 @@ impl GpuController for IntelGpuController {
 
     fn get_power_profile_modes(&self) -> anyhow::Result<PowerProfileModesTable> {
         Err(anyhow!("Not supported"))
+    }
+
+    fn defaults(&self) -> Option<GpuDefaults> {
+        self.initial_power_cap.map(|power_cap| GpuDefaults {
+            power_cap: Some(power_cap),
+            ..Default::default()
+        })
+    }
+
+    fn restore_defaults(&mut self, defaults: &GpuDefaults) {
+        self.initial_power_cap = defaults.power_cap;
     }
 
     fn vbios_dump(&self) -> anyhow::Result<Vec<u8>> {
