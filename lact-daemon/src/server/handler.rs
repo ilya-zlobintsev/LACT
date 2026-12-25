@@ -190,7 +190,9 @@ impl<'a> Handler {
 
         let original_config_version = config.version;
         config.migrate_versions(&controllers);
-        if config.version != original_config_version {
+        let live_ids = controllers.keys().cloned().collect::<Vec<_>>();
+        let gpu_ids_rebound = config.rebind_gpu_ids(&live_ids);
+        if config.version != original_config_version || gpu_ids_rebound {
             config.save(&Cell::new(Instant::now()))?;
         }
 
@@ -248,8 +250,11 @@ impl<'a> Handler {
     }
 
     async fn reload_gpus(&self) {
+        // Every path that needs both locks takes configuration first, then the
+        // controller set. Keep hotplug on that order so a concurrent config
+        // request cannot deadlock against GPU reload.
+        let mut config = self.config.write().await;
         let mut controllers_guard = self.gpu_controllers.write().await;
-        let config = self.config.read().await;
         let detached_ids = self.ignored_gpu_ids.read().await;
 
         let base_path = drm_base_path();
@@ -260,6 +265,13 @@ impl<'a> Handler {
                     "GPU list reloaded with {} devices, reapplying configuration",
                     new_controllers.len()
                 );
+
+                let live_ids = new_controllers.keys().cloned().collect::<Vec<_>>();
+                if config.rebind_gpu_ids(&live_ids)
+                    && let Err(err) = config.save(&self.config_last_saved)
+                {
+                    error!("could not save rebound GPU configuration: {err:#}");
+                }
 
                 for old_controller in controllers_guard.values() {
                     old_controller.cleanup().await;
