@@ -105,13 +105,14 @@ impl RenderThread {
                         } = &*state;
 
                         // Wait until there is a new request (blocking if there is none).
-                        let mut current_request = request_condition_variable
+                        let current_request = request_condition_variable
                             .wait_while(current_request.lock().unwrap(), |pending_request| {
                                 pending_request.is_none()
                             })
-                            .unwrap();
+                            .unwrap()
+                            .take();
 
-                        match current_request.take() {
+                        match current_request {
                             Some(Request::Render(render_request)) => {
                                 let started_at = Instant::now();
                                 process_request(render_request, last_texture, labels, &buffer_channel);
