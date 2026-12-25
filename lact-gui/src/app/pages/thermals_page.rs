@@ -12,7 +12,7 @@ use adw::prelude::*;
 use fan_curve::{
     DEFAULT_SPEED_RANGE, DEFAULT_TEMP_RANGE, FanCurveEditor, FanCurveEditorMsg, FanCurveSetup,
 };
-use lact_schema::{DeviceFlag, FanControlMode, config::GpuConfig, default_fan_curve};
+use lact_schema::{DeviceFlag, config::GpuConfig, default_fan_curve};
 use relm4::{
     ComponentController, ComponentParts, ComponentSender, RelmWidgetExt, binding::BoolBinding,
 };
@@ -30,7 +30,6 @@ pub struct ThermalsPage {
 pub enum ThermalsPageMsg {
     Update { update: PageUpdate, initial: bool },
     ShowFanCurveEditor,
-    FanModeChanged(Option<FanControlMode>),
 }
 
 #[relm4::component(pub)]
@@ -121,11 +120,6 @@ impl relm4::Component for ThermalsPage {
             },
             ThermalsPageMsg::ShowFanCurveEditor => {
                 self.fan_curve_editor.emit(FanCurveEditorMsg::Show);
-            }
-            ThermalsPageMsg::FanModeChanged(mode) => {
-                if mode != Some(FanControlMode::Curve) {
-                    self.fan_curve_editor.emit(FanCurveEditorMsg::Hide);
-                }
             }
         }
 
