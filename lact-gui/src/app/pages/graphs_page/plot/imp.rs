@@ -2,7 +2,7 @@ use super::super::stat::{StatType, StatsData};
 use super::PlotColorScheme;
 use super::render_thread::{RenderRequest, RenderThread};
 use glib::Properties;
-use gtk::gdk::MemoryTexture;
+use gtk::gdk::Texture;
 use gtk::{glib, pango, prelude::*, subclass::prelude::*};
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -42,6 +42,9 @@ impl ObjectImpl for Plot {
         obj.set_height_request(250);
         obj.set_hexpand(true);
         obj.set_vexpand(true);
+
+        // This is required to be called from the main thread to populate the list
+        obj.display().dmabuf_formats();
     }
 }
 
@@ -100,7 +103,7 @@ impl WidgetImpl for Plot {
 }
 
 impl Plot {
-    pub fn get_last_texture(&self) -> Option<MemoryTexture> {
+    pub fn get_last_texture(&self) -> Option<Texture> {
         self.render_thread.get_last_texture()
     }
 
@@ -142,18 +145,19 @@ mod benches {
     };
     use std::{
         collections::HashMap,
-        sync::{Arc, Mutex, RwLock},
+        sync::{Arc, Mutex, RwLock, mpsc},
     };
 
     #[divan::bench(sample_size = 10)]
     fn render_plot(bencher: Bencher) {
         let last_texture = &Mutex::new(None);
         let labels = &Mutex::new(Vec::new());
+        let buffer_channel = mpsc::sync_channel(4);
 
         bencher
             .with_inputs(sample_plot_data)
             .input_counter(|_| ItemsCount::new(1usize))
-            .bench_values(|data| {
+            .bench_local_values(move |data| {
                 let request = RenderRequest {
                     colors: PlotColorScheme::default(),
                     data,
@@ -171,7 +175,7 @@ mod benches {
                     ],
                 };
 
-                process_request(request, last_texture, labels)
+                process_request(request, last_texture, labels, &buffer_channel)
             });
     }
 
