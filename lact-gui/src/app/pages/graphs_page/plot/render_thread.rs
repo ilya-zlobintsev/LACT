@@ -16,7 +16,7 @@ use relm4::tokio::sync::broadcast;
 use std::cmp::{self, max};
 use std::fmt::Write;
 use std::ops::Deref;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::time::Instant;
 use thread_priority::{ThreadBuilderExt, ThreadPriority};
 use tracing::{error, trace};
@@ -93,34 +93,38 @@ impl RenderThread {
             .spawn_with_priority(ThreadPriority::Min, {
                 let state = state.clone();
                 let render_tx = render_tx.clone();
-                move |_| loop {
-                    let RenderThreadState {
-                        request_condition_variable,
-                        last_texture,
-                        current_request,
-                        labels,
-                    } = &*state;
+                move |_| {
+                    let buffer_channel = mpsc::sync_channel(4);
 
-                    // Wait until there is a new request (blocking if there is none).
-                    let mut current_request = request_condition_variable
-                        .wait_while(current_request.lock().unwrap(), |pending_request| {
-                            pending_request.is_none()
-                        })
-                        .unwrap();
+                    loop {
+                        let RenderThreadState {
+                            request_condition_variable,
+                            last_texture,
+                            current_request,
+                            labels,
+                        } = &*state;
 
-                    match current_request.take() {
-                        Some(Request::Render(render_request)) => {
-                            let started_at = Instant::now();
-                            process_request(render_request, last_texture, labels);
-                            let texture_size = last_texture.lock().ok().and_then(|lock| lock.as_ref().map(|texture| (texture.width(), texture.height())));
+                        // Wait until there is a new request (blocking if there is none).
+                        let mut current_request = request_condition_variable
+                            .wait_while(current_request.lock().unwrap(), |pending_request| {
+                                pending_request.is_none()
+                            })
+                            .unwrap();
 
-                            trace!(elapsed = ?started_at.elapsed(), ?texture_size, "plot render request processed");
+                        match current_request.take() {
+                            Some(Request::Render(render_request)) => {
+                                let started_at = Instant::now();
+                                process_request(render_request, last_texture, labels, &buffer_channel);
+                                let texture_size = last_texture.lock().ok().and_then(|lock| lock.as_ref().map(|texture| (texture.width(), texture.height())));
+
+                                trace!(elapsed = ?started_at.elapsed(), ?texture_size, "plot render request processed");
+                            }
+                            // Terminate the thread if a Terminate request is received.
+                            Some(Request::Terminate) => break,
+                            None => {}
                         }
-                        // Terminate the thread if a Terminate request is received.
-                        Some(Request::Terminate) => break,
-                        None => {}
+                        let _ = render_tx.send(());
                     }
-                    let _ = render_tx.send(());
                 }
             })
             .unwrap();
@@ -165,6 +169,7 @@ pub(super) fn process_request(
     render_request: RenderRequest,
     last_texture: &Mutex<Option<Texture>>,
     labels: &Mutex<Vec<LegendLabel>>,
+    buffer_channel: &super::gbm::BufferChannel,
 ) {
     // Create a new ImageSurface for Cairo rendering.
     let mut surface = ImageSurface::create(
@@ -191,7 +196,7 @@ pub(super) fn process_request(
         Err(err) => error!("Failed to plot chart: {err:?}"),
     }
 
-    match super::gbm::surface_to_texture(&surface) {
+    match super::gbm::surface_to_texture(&surface, buffer_channel) {
         Ok(texture) => {
             *last_texture.lock().unwrap() = Some(texture);
         }

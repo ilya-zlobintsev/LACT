@@ -145,18 +145,19 @@ mod benches {
     };
     use std::{
         collections::HashMap,
-        sync::{Arc, Mutex, RwLock},
+        sync::{Arc, Mutex, RwLock, mpsc},
     };
 
     #[divan::bench(sample_size = 10)]
     fn render_plot(bencher: Bencher) {
         let last_texture = &Mutex::new(None);
         let labels = &Mutex::new(Vec::new());
+        let buffer_channel = mpsc::sync_channel(4);
 
         bencher
             .with_inputs(sample_plot_data)
             .input_counter(|_| ItemsCount::new(1usize))
-            .bench_values(|data| {
+            .bench_local_values(move |data| {
                 let request = RenderRequest {
                     colors: PlotColorScheme::default(),
                     data,
@@ -174,7 +175,7 @@ mod benches {
                     ],
                 };
 
-                process_request(request, last_texture, labels)
+                process_request(request, last_texture, labels, &buffer_channel)
             });
     }
 
