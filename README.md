@@ -98,9 +98,9 @@ installed.
 
 To get latest fixes or features that have not yet been released in a stable
 version, there are packages built from the latest commit that you can install
-from the
-[test release](https://github.com/ilya-zlobintsev/LACT/releases/tag/test-build)
-or using the `lact-git` AUR package on Arch-based distros.
+from Github artifacts. Click on the latest build from [this list](https://github.com/ilya-zlobintsev/LACT/actions/workflows/build-packages.yaml?query=branch%3Amaster+is%3Asuccess),
+scroll down, and there will be package files for various distros that you can download.
+On Arch-based distros, you can also use the `lact-git` AUR package.
 
 Note: the date that GitHub shows next to the test release is not when the packages were built,
 the actual date is specified next to the attached package files.
