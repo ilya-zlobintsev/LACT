@@ -149,35 +149,35 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  create-test-release:
-    needs: [build-packages, build-flatpak]
-    runs-on: ubuntu-latest
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/master')
+  #create-test-release:
+  #  needs: [build-packages, build-flatpak]
+  #  runs-on: ubuntu-latest
+  #  if: (github.event_name == 'push' && github.ref == 'refs/heads/master')
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+  #  steps:
+  #    - name: Checkout repository
+  #      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Download artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          path: downloaded-artifacts/
-          pattern: "!*.dockerbuild"
+  #    - name: Download artifacts
+  #      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+  #      with:
+  #        path: downloaded-artifacts/
+  #        pattern: "!*.dockerbuild"
 
-      - name: Get date
-        id: date
-        run: echo "datetime=$(date -u +'%Y%m%d-%H%M')" >> "$GITHUB_OUTPUT"
+  #    - name: Get date
+  #      id: date
+  #      run: echo "datetime=$(date -u +'%Y%m%d-%H%M')" >> "$GITHUB_OUTPUT"
 
-      - name: Create release
-        uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1.21.0
-        with:
-          artifactErrorsFailBuild: false
-          artifacts: "downloaded-artifacts/*/*"
-          body: ${{ github.event.head_commit.message }}
-          prerelease: true
-          name: Test release ${{ steps.date.outputs.datetime }}
-          tag: test-build-${{ github.sha }}
-          commit: ${{ github.sha }}
+  #    - name: Create release
+  #      uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1.21.0
+  #      with:
+  #        artifactErrorsFailBuild: false
+  #        artifacts: "downloaded-artifacts/*/*"
+  #        body: ${{ github.event.head_commit.message }}
+  #        prerelease: true
+  #        name: Test release ${{ steps.date.outputs.datetime }}
+  #        tag: test-build-${{ github.sha }}
+  #        commit: ${{ github.sha }}
 
   create-stable-release:
     needs: [build-packages, build-flatpak]
