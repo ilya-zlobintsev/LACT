@@ -153,6 +153,7 @@ mod benches {
         let last_texture = &Mutex::new(None);
         let labels = &Mutex::new(Vec::new());
         let buffer_channel = mpsc::sync_channel(4);
+        let mut render_surface = None;
 
         bencher
             .with_inputs(sample_plot_data)
@@ -175,7 +176,13 @@ mod benches {
                     ],
                 };
 
-                process_request(request, last_texture, labels, &buffer_channel)
+                process_request(
+                    request,
+                    last_texture,
+                    labels,
+                    &buffer_channel,
+                    &mut render_surface,
+                )
             });
     }
 

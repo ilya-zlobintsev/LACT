@@ -95,6 +95,7 @@ impl RenderThread {
                 let render_tx = render_tx.clone();
                 move |_| {
                     let buffer_channel = mpsc::sync_channel(4);
+                    let mut render_surface = None;
 
                     loop {
                         let RenderThreadState {
@@ -115,7 +116,7 @@ impl RenderThread {
                         match current_request {
                             Some(Request::Render(render_request)) => {
                                 let started_at = Instant::now();
-                                process_request(render_request, last_texture, labels, &buffer_channel);
+                                process_request(render_request, last_texture, labels, &buffer_channel, &mut render_surface);
                                 let texture_size = last_texture.lock().ok().and_then(|lock| lock.as_ref().map(|texture| (texture.width(), texture.height())));
 
                                 trace!(elapsed = ?started_at.elapsed(), ?texture_size, "plot render request processed");
@@ -171,18 +172,26 @@ pub(super) fn process_request(
     last_texture: &Mutex<Option<Texture>>,
     labels: &Mutex<Vec<LegendLabel>>,
     buffer_channel: &super::gbm::BufferChannel,
+    previous_surface: &mut Option<ImageSurface>,
 ) {
-    // Create a new ImageSurface for Cairo rendering.
-    let mut surface = ImageSurface::create(
-        cairo::Format::ARgb32,
-        (render_request.width as f64 * render_request.scale_factor) as i32,
-        (render_request.height as f64 * render_request.scale_factor) as i32,
-    )
-    .unwrap();
+    let width = (render_request.width as f64 * render_request.scale_factor) as i32;
+    let height = (render_request.height as f64 * render_request.scale_factor) as i32;
+
+    let surface = match previous_surface {
+        Some(surface) if surface.width() == width && surface.height() == height => surface,
+        _ => {
+            // Create a new ImageSurface for Cairo rendering.
+            let surface = ImageSurface::create(cairo::Format::ARgb32, width, height).unwrap();
+            previous_surface.insert(surface)
+        }
+    };
 
     surface.set_device_scale(render_request.scale_factor, render_request.scale_factor);
 
     let cairo_context = CairoContext::new(&surface).unwrap();
+    cairo_context.set_operator(cairo::Operator::Clear);
+    cairo_context.paint().unwrap();
+    cairo_context.set_operator(cairo::Operator::Over);
 
     // The surface does not inherit the font options of GTK, without hinting the
     // small labels look blurry.
@@ -197,7 +206,7 @@ pub(super) fn process_request(
         Err(err) => error!("Failed to plot chart: {err:?}"),
     }
 
-    match super::gbm::surface_to_texture(&surface, buffer_channel) {
+    match super::gbm::surface_to_texture(surface, buffer_channel) {
         Ok(texture) => {
             *last_texture.lock().unwrap() = Some(texture);
         }
