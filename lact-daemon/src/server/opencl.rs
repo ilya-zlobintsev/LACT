@@ -9,7 +9,7 @@ use tracing::error;
 
 pub async fn get_opencl_info(info: &CommonControllerInfo, unique_vendor: bool) -> Vec<OpenCLInfo> {
     #[cfg(feature = "mock")]
-    if let Some(snapshot) = read_mock_snapshot(&info.sysfs_path) {
+    if let Some(snapshot) = read_mock_snapshot(info) {
         return snapshot.info.api_info.opencl_instances.clone();
     } else if cfg!(test) {
         return vec![];

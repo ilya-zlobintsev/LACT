@@ -1612,9 +1612,14 @@ fn add_path_to_archive(
 
 fn drm_base_path() -> PathBuf {
     match env::var("_LACT_DRM_SYSFS_PATH") {
-        Ok(custom_path) => PathBuf::from(custom_path),
+        Ok(custom_path) => resolve_drm_base_path(PathBuf::from(custom_path)),
         Err(_) => PathBuf::from("/sys/class/drm"),
     }
+}
+
+pub(crate) fn resolve_drm_base_path(path: PathBuf) -> PathBuf {
+    let sys_drm = path.join("sys/class/drm");
+    if sys_drm.is_dir() { sys_drm } else { path }
 }
 
 async fn run_hook_command(command: &str) -> anyhow::Result<()> {

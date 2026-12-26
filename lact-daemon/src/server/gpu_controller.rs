@@ -2,6 +2,8 @@
 mod amd;
 pub mod common;
 mod intel;
+#[cfg(feature = "mock")]
+mod mock;
 #[cfg(feature = "nvidia")]
 mod nvidia;
 
@@ -10,6 +12,8 @@ use intel::IntelGpuController;
 use lact_schema::DeviceApiInfo;
 use lact_schema::DeviceType;
 use lact_schema::ProcessList;
+#[cfg(feature = "mock")]
+use mock::MockGpuController;
 #[cfg(feature = "nvidia")]
 use nvidia::NvidiaGpuController;
 use tokio::join;
@@ -326,18 +330,25 @@ pub(crate) fn init_controller(
                 error!("Intel DRM library missing, Intel controls will not be available");
             }
         }
-        #[cfg(feature = "nvidia")]
+        #[cfg(any(feature = "nvidia", feature = "mock"))]
         "nvidia" => {
-            if let Some(nvml) = nvml.clone() {
-                match NvidiaGpuController::new(common.clone(), nvml, nvapi.clone()) {
-                    Ok(controller) => {
-                        return Ok(Box::new(controller));
+            #[cfg(feature = "mock")]
+            if let Some(controller) = MockGpuController::new(common.clone()) {
+                return Ok(Box::new(controller));
+            }
+
+            #[cfg(feature = "nvidia")]
+            if !cfg!(test) {
+                if let Some(nvml) = nvml.clone() {
+                    match NvidiaGpuController::new(common.clone(), nvml, nvapi.clone()) {
+                        Ok(controller) => {
+                            return Ok(Box::new(controller));
+                        }
+                        Err(err) => error!("could not initialize Nvidia controller: {err:#}"),
                     }
-                    Err(err) => error!("could not initialize Nvidia controller: {err:#}"),
+                } else {
+                    error!("NVML is missing, Nvidia controls will not be available");
                 }
-            } else {
-                #[cfg(not(test))]
-                error!("NVML is missing, Nvidia controls will not be available");
             }
         }
         _ => {
@@ -383,12 +394,41 @@ fn get_embedded_device_name(pci_info: &GpuPciInfo) -> Option<String> {
 }
 
 #[cfg(feature = "mock")]
-pub fn read_mock_snapshot(
-    device_path: &std::path::Path,
+pub(crate) fn read_mock_snapshot(
+    common: &CommonControllerInfo,
 ) -> Option<super::handler::SnapshotDeviceInfo> {
-    let info_path = device_path.parent()?.parent()?.join("info.json");
-    let raw_snapshot = std::fs::read_to_string(&info_path).ok()?;
-    let snapshot = serde_json::from_str(&raw_snapshot).expect("could not parse snapshot");
+    let base_dir = common.sysfs_path.parent()?.parent()?;
+    if base_dir == std::path::Path::new("/sys/class/drm") {
+        return None;
+    }
 
-    Some(snapshot)
+    let mut info_path = base_dir.join("info.json");
+    if !info_path.exists() && base_dir.ends_with("sys/class/drm") {
+        info_path = base_dir.parent()?.parent()?.parent()?.join("info.json");
+    }
+
+    let raw_snapshot = std::fs::read_to_string(&info_path).ok()?;
+    let mut value: serde_json::Value = serde_json::from_str(&raw_snapshot).unwrap_or_else(|err| {
+        panic!(
+            "could not parse snapshot at '{}': {err}",
+            info_path.display()
+        )
+    });
+
+    let device_value = if let Some(devices) = value
+        .as_object_mut()
+        .and_then(|obj| obj.get_mut("devices"))
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        devices.remove(&common.build_id())?
+    } else {
+        value
+    };
+
+    Some(serde_json::from_value(device_value).unwrap_or_else(|err| {
+        panic!(
+            "could not parse snapshot at '{}': {err}",
+            info_path.display()
+        )
+    }))
 }

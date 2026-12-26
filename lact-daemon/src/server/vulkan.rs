@@ -16,7 +16,7 @@ const VULKAN_ICD_DIR: &str = "/usr/share/vulkan/icd.d";
 
 pub async fn get_vulkan_info(info: &CommonControllerInfo) -> anyhow::Result<Vec<VulkanInfo>> {
     #[cfg(feature = "mock")]
-    if let Some(snapshot) = read_mock_snapshot(&info.sysfs_path) {
+    if let Some(snapshot) = read_mock_snapshot(info) {
         return Ok(snapshot.info.api_info.vulkan_instances.clone());
     } else if cfg!(test) {
         return Ok(vec![]);

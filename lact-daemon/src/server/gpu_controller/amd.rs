@@ -86,7 +86,7 @@ impl AmdGpuController {
         #[allow(unused_labels)]
         let drm_handle: Option<Box<dyn DrmProvider>> = 'drm: {
             #[cfg(feature = "mock")]
-            if let Some(mock) = MockDrmProvider::new(&common.sysfs_path) {
+            if let Some(mock) = MockDrmProvider::new(&common) {
                 break 'drm Some(Box::new(mock) as Box<dyn DrmProvider>);
             }
 

@@ -116,7 +116,7 @@ impl IntelGpuController {
         #[allow(unused_labels)]
         let drm: Box<dyn DrmProvider> = 'drm: {
             #[cfg(feature = "mock")]
-            if let Some(mock) = MockDrmProvider::new(&common.sysfs_path) {
+            if let Some(mock) = MockDrmProvider::new(&common) {
                 break 'drm Box::new(mock) as Box<dyn DrmProvider>;
             }
 

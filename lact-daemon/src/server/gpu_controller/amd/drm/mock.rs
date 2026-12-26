@@ -1,17 +1,19 @@
 use super::DrmProvider;
-use crate::server::{gpu_controller::read_mock_snapshot, handler::SnapshotDeviceInfo};
+use crate::server::{
+    gpu_controller::{CommonControllerInfo, read_mock_snapshot},
+    handler::SnapshotDeviceInfo,
+};
 use lact_schema::{AmdUmaCarveout, DeviceType, DrmInfo};
 use libdrm_amdgpu_sys::AMDGPU::VBIOS::VbiosInfo;
-use std::path::Path;
 
 pub struct MockDrmProvider {
     snapshot: SnapshotDeviceInfo,
 }
 
 impl MockDrmProvider {
-    pub fn new(sysfs: &Path) -> Option<Self> {
+    pub(crate) fn new(common: &CommonControllerInfo) -> Option<Self> {
         Some(Self {
-            snapshot: read_mock_snapshot(sysfs)?,
+            snapshot: read_mock_snapshot(common)?,
         })
     }
 }
