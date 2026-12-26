@@ -50,7 +50,7 @@ It is possible to run the GUI pointed to a device snapshot. With the daemon stop
 ```
 _LACT_DRM_SYSFS_PATH=./tests/snapshots/nvidia/rtx4070super cargo run --features mock
 ```
-This works for AMD, Intel, and Nvidia snapshots (including unpacked debug snapshot archives containing `info.json`) and displays the UI mostly the way it looks on that device (though some things will be missing). Nvidia snapshots require an `info.json` file and are readonly (applying settings returns an error); AMD and Intel snapshots write changes back into the snapshot sysfs files, so run against a copy if you plan to apply settings.
+This works for AMD, Intel, and Nvidia snapshots (including unpacked debug snapshot archives) and displays the UI mostly the way it looks on that device (though some things will be missing). Nvidia snapshots require `info.json` and are readonly; AMD/Intel snapshots write to their sysfs files.
 
 ## Tests
 
@@ -65,8 +65,6 @@ cargo insta test
 cargo insta review
 ```
 And then use an interactive UI to review if the changes are desirable or not.
-
-Test fixtures under `tests/snapshots/<vendor>/<device>/` contain `cardN/` and (when needed) a single-device `info.json` extracted from `.devices.<gpu_id>` of a debug snapshot archive, not the raw archive root with `sys/class/drm/`.
 
 # Dependencies
 
