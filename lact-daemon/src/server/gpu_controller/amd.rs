@@ -1,6 +1,9 @@
 mod drm;
 
-use super::{CommonControllerInfo, DEFAULT_FAN_INTERVAL_MS, FanControlHandle, GpuController};
+use super::{
+    CommonControllerInfo, DEFAULT_FAN_INTERVAL_MS, FanControlHandle, GpuController,
+    is_real_sysfs_path,
+};
 use crate::server::gpu_controller::common::{
     fan_control::FanCurveExt,
     fdinfo::{self, DrmUtilMap},
@@ -92,7 +95,7 @@ impl AmdGpuController {
 
             if let Some(libdrm_amdgpu) = libdrm_amdgpu
                 && handle.get_driver() == "amdgpu"
-                && !cfg!(test)
+                && is_real_sysfs_path(&common.sysfs_path)
             {
                 let handle = AmdGpuDrmProvider::new(&common, libdrm_amdgpu)
                     .context("Could not get AMD DRM handle")?;

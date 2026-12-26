@@ -1,6 +1,6 @@
 #[cfg(feature = "mock")]
 use crate::server::gpu_controller::read_mock_snapshot;
-use crate::server::gpu_controller::{CommonControllerInfo, PciSlotInfo};
+use crate::server::gpu_controller::{CommonControllerInfo, PciSlotInfo, is_real_sysfs_path};
 use crate::system::IS_FLATBOX;
 use anyhow::{Context, anyhow, bail};
 use indexmap::{IndexMap, map::Entry};
@@ -18,7 +18,9 @@ pub async fn get_vulkan_info(info: &CommonControllerInfo) -> anyhow::Result<Vec<
     #[cfg(feature = "mock")]
     if let Some(snapshot) = read_mock_snapshot(info) {
         return Ok(snapshot.info.api_info.vulkan_instances.clone());
-    } else if cfg!(test) {
+    }
+
+    if !is_real_sysfs_path(&info.sysfs_path) {
         return Ok(vec![]);
     }
 

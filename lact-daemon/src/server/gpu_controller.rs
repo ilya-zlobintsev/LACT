@@ -35,7 +35,7 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::sync::LazyLock;
 use std::sync::Mutex;
-use std::{collections::HashMap, fs, path::PathBuf, rc::Rc};
+use std::{collections::HashMap, fs, path::Path, path::PathBuf, rc::Rc};
 use tokio::{sync::Notify, task::JoinHandle};
 use tracing::{error, warn};
 
@@ -250,7 +250,7 @@ pub(crate) fn build_controller_info(
     })
 }
 
-#[cfg_attr(any(not(feature = "nvidia"), test), allow(unused_variables))]
+#[cfg_attr(not(feature = "nvidia"), allow(unused_variables))]
 pub(crate) fn init_controller(
     common: CommonControllerInfo,
     config: &Config,
@@ -337,8 +337,8 @@ pub(crate) fn init_controller(
                 return Ok(Box::new(controller));
             }
 
-            #[cfg(feature = "nvidia")]
-            if !cfg!(test) {
+            if is_real_sysfs_path(&common.sysfs_path) {
+                #[cfg(feature = "nvidia")]
                 if let Some(nvml) = nvml.clone() {
                     match NvidiaGpuController::new(common.clone(), nvml, nvapi.clone()) {
                         Ok(controller) => {
@@ -349,6 +349,18 @@ pub(crate) fn init_controller(
                 } else {
                     error!("NVML is missing, Nvidia controls will not be available");
                 }
+
+                #[cfg(not(feature = "nvidia"))]
+                warn!(
+                    "GPU at '{}' has unsupported driver '{}', functionality will be limited",
+                    common.sysfs_path.display(),
+                    common.driver,
+                );
+            } else {
+                warn!(
+                    "no mock snapshot found for Nvidia GPU at '{}', functionality will be limited",
+                    common.sysfs_path.display(),
+                );
             }
         }
         _ => {
@@ -393,42 +405,84 @@ fn get_embedded_device_name(pci_info: &GpuPciInfo) -> Option<String> {
         .map(str::to_owned)
 }
 
+pub(crate) fn is_real_sysfs_path(path: &Path) -> bool {
+    path.starts_with("/sys/class/drm")
+}
+
 #[cfg(feature = "mock")]
 pub(crate) fn read_mock_snapshot(
     common: &CommonControllerInfo,
 ) -> Option<super::handler::SnapshotDeviceInfo> {
-    let base_dir = common.sysfs_path.parent()?.parent()?;
-    if base_dir == std::path::Path::new("/sys/class/drm") {
-        return None;
+    match try_read_mock_snapshot(common) {
+        Ok(snapshot) => snapshot,
+        Err(err) => {
+            if cfg!(test) {
+                panic!("could not load mock snapshot: {err:#}");
+            } else {
+                error!("could not load mock snapshot: {err:#}");
+                None
+            }
+        }
     }
+}
+
+#[cfg(feature = "mock")]
+fn try_read_mock_snapshot(
+    common: &CommonControllerInfo,
+) -> anyhow::Result<Option<super::handler::SnapshotDeviceInfo>> {
+    if is_real_sysfs_path(&common.sysfs_path) {
+        return Ok(None);
+    }
+
+    let Some(base_dir) = common.sysfs_path.parent().and_then(Path::parent) else {
+        return Ok(None);
+    };
 
     let mut info_path = base_dir.join("info.json");
-    if !info_path.exists() && base_dir.ends_with("sys/class/drm") {
-        info_path = base_dir.parent()?.parent()?.parent()?.join("info.json");
+    if !info_path.exists()
+        && base_dir.ends_with("sys/class/drm")
+        && let Some(archive_root) = base_dir
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+    {
+        info_path = archive_root.join("info.json");
     }
 
-    let raw_snapshot = std::fs::read_to_string(&info_path).ok()?;
-    let mut value: serde_json::Value = serde_json::from_str(&raw_snapshot).unwrap_or_else(|err| {
-        panic!(
-            "could not parse snapshot at '{}': {err}",
-            info_path.display()
-        )
-    });
+    let raw_snapshot = match fs::read_to_string(&info_path) {
+        Ok(contents) => contents,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => {
+            return Err(anyhow::Error::new(err).context(format!(
+                "could not read snapshot at '{}'",
+                info_path.display()
+            )));
+        }
+    };
+
+    let mut value: serde_json::Value = serde_json::from_str(&raw_snapshot)
+        .with_context(|| format!("could not parse snapshot at '{}'", info_path.display()))?;
 
     let device_value = if let Some(devices) = value
         .as_object_mut()
         .and_then(|obj| obj.get_mut("devices"))
         .and_then(serde_json::Value::as_object_mut)
     {
-        devices.remove(&common.build_id())?
+        let id = common.build_id();
+        if let Some(device) = devices.remove(&id) {
+            device
+        } else {
+            warn!(
+                "mock snapshot at '{}' has no entry for GPU '{id}'",
+                info_path.display()
+            );
+            return Ok(None);
+        }
     } else {
         value
     };
 
-    Some(serde_json::from_value(device_value).unwrap_or_else(|err| {
-        panic!(
-            "could not parse snapshot at '{}': {err}",
-            info_path.display()
-        )
-    }))
+    let snapshot = serde_json::from_value(device_value)
+        .with_context(|| format!("could not parse snapshot at '{}'", info_path.display()))?;
+    Ok(Some(snapshot))
 }
