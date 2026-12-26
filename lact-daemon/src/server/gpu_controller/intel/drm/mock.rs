@@ -1,18 +1,16 @@
 use super::{DrmProvider, VramInfo};
-use crate::server::{
-    gpu_controller::{CommonControllerInfo, read_mock_snapshot},
-    handler::SnapshotDeviceInfo,
-};
+use crate::server::{gpu_controller::read_mock_snapshot, handler::SnapshotDeviceInfo};
 use lact_schema::IntelDrmInfo;
+use std::path::Path;
 
 pub struct MockDrmProvider {
     snapshot: SnapshotDeviceInfo,
 }
 
 impl MockDrmProvider {
-    pub(crate) fn new(common: &CommonControllerInfo) -> Option<Self> {
+    pub fn new(sysfs: &Path) -> Option<Self> {
         Some(Self {
-            snapshot: read_mock_snapshot(common)?,
+            snapshot: read_mock_snapshot(sysfs)?,
         })
     }
 }

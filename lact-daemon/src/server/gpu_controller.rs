@@ -250,7 +250,7 @@ pub(crate) fn build_controller_info(
     })
 }
 
-#[cfg_attr(not(feature = "nvidia"), allow(unused_variables))]
+#[cfg_attr(any(not(feature = "nvidia"), test), allow(unused_variables))]
 pub(crate) fn init_controller(
     common: CommonControllerInfo,
     config: &Config,
@@ -313,6 +313,13 @@ pub(crate) fn init_controller(
     #[cfg(not(feature = "nvidia"))]
     let nvapi: LazyLock<Option<()>> = LazyLock::new(|| None);
 
+    #[cfg(feature = "mock")]
+    if common.driver == "nvidia"
+        && let Some(controller) = MockGpuController::new(common.clone())
+    {
+        return Ok(Box::new(controller));
+    }
+
     match common.driver.as_str() {
         "amdgpu" | "radeon" => {
             match AmdGpuController::new_from_path(common.clone(), AMD_DRM.as_ref()) {
@@ -330,37 +337,18 @@ pub(crate) fn init_controller(
                 error!("Intel DRM library missing, Intel controls will not be available");
             }
         }
-        #[cfg(any(feature = "nvidia", feature = "mock"))]
-        "nvidia" => {
-            #[cfg(feature = "mock")]
-            if let Some(controller) = MockGpuController::new(common.clone()) {
-                return Ok(Box::new(controller));
-            }
-
-            if is_real_sysfs_path(&common.sysfs_path) {
-                #[cfg(feature = "nvidia")]
-                if let Some(nvml) = nvml.clone() {
-                    match NvidiaGpuController::new(common.clone(), nvml, nvapi.clone()) {
-                        Ok(controller) => {
-                            return Ok(Box::new(controller));
-                        }
-                        Err(err) => error!("could not initialize Nvidia controller: {err:#}"),
+        #[cfg(feature = "nvidia")]
+        "nvidia" if is_real_sysfs_path(&common.sysfs_path) => {
+            if let Some(nvml) = nvml.clone() {
+                match NvidiaGpuController::new(common.clone(), nvml, nvapi.clone()) {
+                    Ok(controller) => {
+                        return Ok(Box::new(controller));
                     }
-                } else {
-                    error!("NVML is missing, Nvidia controls will not be available");
+                    Err(err) => error!("could not initialize Nvidia controller: {err:#}"),
                 }
-
-                #[cfg(not(feature = "nvidia"))]
-                warn!(
-                    "GPU at '{}' has unsupported driver '{}', functionality will be limited",
-                    common.sysfs_path.display(),
-                    common.driver,
-                );
             } else {
-                warn!(
-                    "no mock snapshot found for Nvidia GPU at '{}', functionality will be limited",
-                    common.sysfs_path.display(),
-                );
+                #[cfg(not(test))]
+                error!("NVML is missing, Nvidia controls will not be available");
             }
         }
         _ => {
@@ -410,79 +398,12 @@ pub(crate) fn is_real_sysfs_path(path: &Path) -> bool {
 }
 
 #[cfg(feature = "mock")]
-pub(crate) fn read_mock_snapshot(
-    common: &CommonControllerInfo,
+pub fn read_mock_snapshot(
+    device_path: &std::path::Path,
 ) -> Option<super::handler::SnapshotDeviceInfo> {
-    match try_read_mock_snapshot(common) {
-        Ok(snapshot) => snapshot,
-        Err(err) => {
-            if cfg!(test) {
-                panic!("could not load mock snapshot: {err:#}");
-            } else {
-                error!("could not load mock snapshot: {err:#}");
-                None
-            }
-        }
-    }
-}
+    let info_path = device_path.parent()?.parent()?.join("info.json");
+    let raw_snapshot = std::fs::read_to_string(&info_path).ok()?;
+    let snapshot = serde_json::from_str(&raw_snapshot).expect("could not parse snapshot");
 
-#[cfg(feature = "mock")]
-fn try_read_mock_snapshot(
-    common: &CommonControllerInfo,
-) -> anyhow::Result<Option<super::handler::SnapshotDeviceInfo>> {
-    if is_real_sysfs_path(&common.sysfs_path) {
-        return Ok(None);
-    }
-
-    let Some(base_dir) = common.sysfs_path.parent().and_then(Path::parent) else {
-        return Ok(None);
-    };
-
-    let mut info_path = base_dir.join("info.json");
-    if !info_path.exists()
-        && base_dir.ends_with("sys/class/drm")
-        && let Some(archive_root) = base_dir
-            .parent()
-            .and_then(Path::parent)
-            .and_then(Path::parent)
-    {
-        info_path = archive_root.join("info.json");
-    }
-
-    let raw_snapshot = match fs::read_to_string(&info_path) {
-        Ok(contents) => contents,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => {
-            return Err(anyhow::Error::new(err).context(format!(
-                "could not read snapshot at '{}'",
-                info_path.display()
-            )));
-        }
-    };
-
-    let mut value: serde_json::Value = serde_json::from_str(&raw_snapshot)
-        .with_context(|| format!("could not parse snapshot at '{}'", info_path.display()))?;
-
-    let device_value = if let Some(devices) = value
-        .as_object_mut()
-        .and_then(|obj| obj.get_mut("devices"))
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        let id = common.build_id();
-        if let Some(device) = devices.remove(&id) {
-            device
-        } else {
-            warn!(
-                "mock snapshot at '{}' has no entry for GPU '{id}'",
-                info_path.display()
-            );
-            return Ok(None);
-        }
-    } else {
-        value
-    };
-
-    let snapshot = serde_json::from_value(device_value)
-        .with_context(|| format!("could not parse snapshot at '{}'", info_path.display()))?;
-    Ok(Some(snapshot))
+    Some(snapshot)
 }
