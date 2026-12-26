@@ -1180,8 +1180,6 @@ impl fmt::Display for FrequencyType {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use super::{DRM_ENGINES, DRM_VRAM_KEYS};
     use crate::server::gpu_controller::{
         common::fdinfo::parse_fdinfo, intel::truncate_disabled_curve_points,
@@ -1302,7 +1300,9 @@ drm-engine-capacity-ccs:        4\
                 ],
                 Some(&GpuConfig {
                     fan_control_settings: Some(FanControlSettings {
-                        curve: FanCurve([(40, 0.0), (50, 0.2), (60, 0.7), (80, 1.0)].into()),
+                        curve: Some(FanCurve(
+                            [(40, 0.0), (50, 0.2), (60, 0.7), (80, 1.0)].into()
+                        )),
                         ..Default::default()
                     }),
                     ..Default::default()
@@ -1327,7 +1327,7 @@ drm-engine-capacity-ccs:        4\
                 ],
                 Some(&GpuConfig {
                     fan_control_settings: Some(FanControlSettings {
-                        curve: FanCurve([(30, 0.3)].into()),
+                        curve: Some(FanCurve([(30, 0.3)].into())),
                         ..Default::default()
                     }),
                     ..Default::default()
@@ -1352,7 +1352,7 @@ drm-engine-capacity-ccs:        4\
                 ],
                 Some(&GpuConfig {
                     fan_control_settings: Some(FanControlSettings {
-                        curve: FanCurve([(1, 0.3), (2, 0.4)].into()),
+                        curve: Some(FanCurve([(1, 0.3), (2, 0.4)].into())),
                         ..Default::default()
                     }),
                     ..Default::default()
@@ -1377,7 +1377,7 @@ drm-engine-capacity-ccs:        4\
                 ],
                 Some(&GpuConfig {
                     fan_control_settings: Some(FanControlSettings {
-                        curve: FanCurve([(20, 0.3), (21, 0.3)].into()),
+                        curve: Some(FanCurve([(20, 0.3), (21, 0.3)].into())),
                         ..Default::default()
                     }),
                     ..Default::default()
@@ -1402,9 +1402,9 @@ drm-engine-capacity-ccs:        4\
                 ],
                 Some(&GpuConfig {
                     fan_control_settings: Some(FanControlSettings {
-                        curve: FanCurve(
+                        curve: Some(FanCurve(
                             [(40, 0.0), (50, 0.2), (60, 0.7), (80, 1.0), (81, 1.0)].into()
-                        ),
+                        )),
                         ..Default::default()
                     }),
                     ..Default::default()
