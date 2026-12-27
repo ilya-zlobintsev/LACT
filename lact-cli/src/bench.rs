@@ -154,6 +154,7 @@ struct Summary {
     samples: usize,
     max_temps: BTreeMap<String, f32>,
     power_avg: Option<f64>,
+    power_max: Option<f64>,
     clock_avg: Option<f64>,
     clock_max: Option<u64>,
     vram_clock_max: Option<u64>,
@@ -181,6 +182,7 @@ impl Summary {
             if let Some(power) = stats.power.current {
                 power_sum += power;
                 power_count += 1;
+                summary.power_max = Some(summary.power_max.unwrap_or(power).max(power));
             }
             if let Some(clock) = stats.clockspeed.gpu_clockspeed {
                 clock_sum += clock;
@@ -219,7 +221,8 @@ fn print_summary(id: &str, summary: &Summary, elapsed: Duration) {
         println!("max temps: {temps}");
     }
     if let Some(power) = summary.power_avg {
-        println!("power avg: {power:.0} W");
+        let max = summary.power_max.unwrap_or(power);
+        println!("power: avg {power:.0} W, max {max:.0} W");
     }
     if let Some(clock) = summary.clock_avg {
         let mut line = format!("clocks: avg {clock:.0} MHz");
@@ -307,6 +310,7 @@ mod tests {
         assert_eq!(summary.max_temps["GPU"], 70.0);
         assert_eq!(summary.max_temps["GPU Hotspot"], 80.0);
         assert_eq!(summary.power_avg, Some(205.0));
+        assert_eq!(summary.power_max, Some(210.0));
         assert_eq!(summary.clock_avg, Some(1850.0));
         assert_eq!(summary.clock_max, Some(1900));
         assert_eq!(summary.vram_clock_max, Some(7500));

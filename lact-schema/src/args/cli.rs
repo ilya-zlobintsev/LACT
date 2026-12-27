@@ -1,15 +1,17 @@
 use crate::{
-    FanControlMode,
-    config::{ClocksConfiguration, FanCurve, GpuConfig},
+    FanControlMode, NvidiaClocksTable,
+    config::{ClocksConfiguration, FanCurve, GpuConfig, NvidiaCurvePoint},
 };
 use amdgpu_sysfs::gpu_handle::PerformanceLevel;
 use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
+use indexmap::IndexMap;
 use nvml_wrapper::enums::device::PowerMizerMode;
 use serde::de::DeserializeOwned;
 use std::{
     fs,
     path::{Path, PathBuf},
+    str::FromStr,
 };
 
 #[derive(Parser)]
@@ -32,6 +34,10 @@ pub enum CliCommand {
     Stats(StatsArgs),
     /// Run a command while logging GPU stats, killing it if the GPU stops responding
     Bench(BenchArgs),
+    /// Dump or edit the NVIDIA per-point V/F curve
+    Curve(CurveArgs),
+    /// Pin the NVIDIA core clock via nvidia-smi -lgc (LACT's own clock lock wedges some cards)
+    Lock(LockArgs),
     /// Generate debug snapshot
     Snapshot,
     /// Set GPU settings (clocks, voltages, power limit, fan, performance level, clock offsets); with no options, shows current settings
@@ -47,6 +53,126 @@ pub enum CliCommand {
     Detach,
     /// Reattach a previously detached GPU
     Reattach,
+}
+
+#[derive(Parser, Clone, Default, PartialEq)]
+pub struct CurveArgs {
+    /// Per-point clock offset in MHz to set on the points in --start..--stop
+    #[arg(long, allow_hyphen_values = true, conflicts_with_all = ["flat", "clear"])]
+    pub offset: Option<i32>,
+    /// Set all points from --start upwards to this absolute core clock in MHz
+    #[arg(long, conflicts_with_all = ["offset", "clear"], requires = "start")]
+    pub flat: Option<u32>,
+    /// Remove the per-point curve
+    #[arg(long)]
+    pub clear: bool,
+    /// First point index to edit
+    #[arg(long)]
+    pub start: Option<u8>,
+    /// Last point index to edit, exclusive (defaults to start + 28)
+    #[arg(long)]
+    pub stop: Option<u8>,
+}
+
+impl CurveArgs {
+    pub fn is_dump(&self) -> bool {
+        self.offset.is_none() && self.flat.is_none() && !self.clear
+    }
+
+    /// Curve to write, or `None` when the arguments mean a dump.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `--stop` is not after `--start`.
+    pub fn build_curve(
+        &self,
+        table: &NvidiaClocksTable,
+    ) -> anyhow::Result<Option<IndexMap<u8, NvidiaCurvePoint>>> {
+        if self.is_dump() {
+            return Ok(None);
+        }
+        if self.clear {
+            return Ok(Some(IndexMap::new()));
+        }
+        if let Some(offset) = self.offset {
+            let start = self.start.unwrap_or(52);
+            let stop = self
+                .stop
+                .unwrap_or_else(|| start.saturating_add(28).min(127));
+            if stop <= start {
+                anyhow::bail!("--stop ({stop}) must be greater than --start ({start})");
+            }
+            return Ok(Some(
+                (start..stop)
+                    .map(|index| {
+                        (
+                            index,
+                            NvidiaCurvePoint {
+                                clockspeed_offset: offset,
+                                voltage: None,
+                            },
+                        )
+                    })
+                    .collect(),
+            ));
+        }
+        let Some(target) = self.flat else {
+            return Ok(None);
+        };
+        let start = self.start.context("--flat requires --start")?;
+        let target = i32::try_from(target).context("target clock out of range")?;
+        let (min, max) = table
+            .gpu_offsets
+            .get(&0)
+            .map_or((i32::MIN, i32::MAX), |offset| (offset.min, offset.max));
+        let curve = table
+            .gpu_vf_curve
+            .iter()
+            .map(|point| {
+                let offset = if point.index >= start {
+                    let base = i32::try_from(point.base_freq).unwrap_or(i32::MAX);
+                    (target - base).clamp(min, max)
+                } else {
+                    0
+                };
+                (
+                    point.index,
+                    NvidiaCurvePoint {
+                        clockspeed_offset: offset,
+                        voltage: None,
+                    },
+                )
+            })
+            .collect();
+        Ok(Some(curve))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LockLimit {
+    Off,
+    Mhz(u32),
+}
+
+impl FromStr for LockLimit {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        if value == "off" {
+            return Ok(Self::Off);
+        }
+        value
+            .parse()
+            .map(Self::Mhz)
+            .map_err(|_| format!("expected a clock limit in MHz or 'off', got '{value}'"))
+    }
+}
+
+#[derive(Parser)]
+pub struct LockArgs {
+    /// Core clock limit in MHz, or `off`
+    #[arg(value_name = "MHZ|off", value_parser = LockLimit::from_str)]
+    pub limit: LockLimit,
 }
 
 #[derive(Parser)]
@@ -409,6 +535,7 @@ pub enum ProfileAutoSwitchCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{NvidiaClockOffset, NvidiaVfPoint};
     use amdgpu_sysfs::gpu_handle::PowerLevelKind;
 
     fn parse_bench(args: &[&str]) -> Result<BenchArgs, clap::Error> {
@@ -417,6 +544,24 @@ mod tests {
         match parsed.subcommand {
             CliCommand::Bench(bench_args) => Ok(bench_args),
             _ => panic!("expected bench subcommand"),
+        }
+    }
+
+    fn parse_curve(args: &[&str]) -> Result<CurveArgs, clap::Error> {
+        let parsed =
+            CliArgs::try_parse_from(["cli", "curve"].into_iter().chain(args.iter().copied()))?;
+        match parsed.subcommand {
+            CliCommand::Curve(curve_args) => Ok(curve_args),
+            _ => panic!("expected curve subcommand"),
+        }
+    }
+
+    fn parse_lock(args: &[&str]) -> Result<LockArgs, clap::Error> {
+        let parsed =
+            CliArgs::try_parse_from(["cli", "lock"].into_iter().chain(args.iter().copied()))?;
+        match parsed.subcommand {
+            CliCommand::Lock(lock_args) => Ok(lock_args),
+            _ => panic!("expected lock subcommand"),
         }
     }
 
@@ -644,6 +789,96 @@ mod tests {
             vec!["--max-failures", "0", "--", "true"],
         ] {
             assert!(parse_bench(&args).is_err(), "{args:?}");
+        }
+    }
+
+    fn nvidia_table() -> NvidiaClocksTable {
+        NvidiaClocksTable {
+            gpu_offsets: IndexMap::from([(
+                0,
+                NvidiaClockOffset {
+                    current: 100,
+                    min: -1000,
+                    max: 1000,
+                },
+            )]),
+            gpu_clock_range: Some((210, 2257)),
+            gpu_vf_curve: vec![
+                NvidiaVfPoint {
+                    index: 0,
+                    base_freq: 270,
+                    freq: 370,
+                    voltage: 450,
+                    base_voltage: 450,
+                    freq_offset: 100,
+                },
+                NvidiaVfPoint {
+                    index: 1,
+                    base_freq: 900,
+                    freq: 1000,
+                    voltage: 800,
+                    base_voltage: 800,
+                    freq_offset: 100,
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn curve_builds_offset_and_flat_curves() {
+        let table = nvidia_table();
+        let offset = parse_curve(&["--offset", "-50", "--start", "1", "--stop", "3"]).unwrap();
+        let curve = offset.build_curve(&table).unwrap().unwrap();
+        assert_eq!(curve.len(), 2);
+        assert_eq!(curve[&1].clockspeed_offset, -50);
+        assert_eq!(curve[&2].clockspeed_offset, -50);
+        assert_eq!(curve[&1].voltage, None);
+
+        let default_range = parse_curve(&["--offset", "25"]).unwrap();
+        let curve = default_range.build_curve(&table).unwrap().unwrap();
+        assert_eq!(*curve.keys().next().unwrap(), 52);
+        assert_eq!(*curve.keys().last().unwrap(), 79);
+        assert_eq!(curve.len(), 28);
+
+        let flat = parse_curve(&["--flat", "1100", "--start", "1"]).unwrap();
+        let curve = flat.build_curve(&table).unwrap().unwrap();
+        assert_eq!(curve[&0].clockspeed_offset, 0);
+        assert_eq!(curve[&1].clockspeed_offset, 200);
+
+        let clamped = parse_curve(&["--flat", "5000", "--start", "0"]).unwrap();
+        let curve = clamped.build_curve(&table).unwrap().unwrap();
+        assert_eq!(curve[&0].clockspeed_offset, 1000);
+        assert_eq!(curve[&1].clockspeed_offset, 1000);
+
+        let clear = parse_curve(&["--clear"]).unwrap();
+        assert!(clear.build_curve(&table).unwrap().unwrap().is_empty());
+
+        let dump = parse_curve(&[]).unwrap();
+        assert!(dump.is_dump());
+        assert!(dump.build_curve(&table).unwrap().is_none());
+    }
+
+    #[test]
+    fn curve_rejects_invalid_arguments() {
+        for args in [
+            vec!["--offset", "1", "--flat", "2", "--start", "0"],
+            vec!["--offset", "1", "--clear"],
+            vec!["--flat", "2000"],
+            vec!["--start", "256"],
+        ] {
+            assert!(parse_curve(&args).is_err(), "{args:?}");
+        }
+        let empty_range = parse_curve(&["--offset", "100", "--start", "5", "--stop", "5"]).unwrap();
+        assert!(empty_range.build_curve(&nvidia_table()).is_err());
+    }
+
+    #[test]
+    fn lock_parses_limit_or_off() {
+        assert_eq!(parse_lock(&["2050"]).unwrap().limit, LockLimit::Mhz(2050));
+        assert_eq!(parse_lock(&["off"]).unwrap().limit, LockLimit::Off);
+        for args in [vec![], vec!["fast"], vec!["-1"]] {
+            assert!(parse_lock(&args).is_err(), "{args:?}");
         }
     }
 

@@ -1,9 +1,10 @@
 use crate::CliContext;
 use anyhow::{Context, Result};
 use lact_schema::{
-    DeviceStats, FanControlMode,
+    ClocksTable, DeviceStats, FanControlMode, NvidiaClocksTable,
     args::cli::{
-        PowerLimitCmd, ProfileArgs, ProfileAutoSwitchArgs, SetArgs, SetProfileArgs, StatsArgs,
+        CurveArgs, LockArgs, LockLimit, PowerLimitCmd, ProfileArgs, ProfileAutoSwitchArgs, SetArgs,
+        SetProfileArgs, StatsArgs,
     },
     config::GpuConfig,
     request::ConfirmCommand,
@@ -58,6 +59,80 @@ pub async fn stats(args: &StatsArgs, ctx: CliContext<'_>) -> Result<()> {
             None => return Ok(()),
         }
     }
+}
+
+pub async fn curve(args: &CurveArgs, ctx: CliContext<'_>) -> Result<()> {
+    let id = ctx.current_gpu_id().await?;
+    let info = ctx.client.get_device_clocks_info(&id).await?;
+    let Some(ClocksTable::Nvidia(table)) = info.table else {
+        anyhow::bail!("The V/F curve is only available on NVIDIA GPUs");
+    };
+
+    let Some(curve) = args.build_curve(&table)? else {
+        print_curve(&table);
+        return Ok(());
+    };
+
+    let points = curve.len();
+    ctx.edit_gpu_config(&id, |config| {
+        config.clocks_configuration.nvidia_gpu_vf_curve = curve;
+    })
+    .await?;
+    println!("GPU {id} V/F curve set ({points} points)");
+    Ok(())
+}
+
+fn print_curve(table: &NvidiaClocksTable) {
+    let points = &table.gpu_vf_curve;
+    let range = table
+        .gpu_clock_range
+        .map_or_else(|| "unknown".to_owned(), |(min, max)| format!("{min}-{max}"));
+    let offset = table.gpu_offsets.get(&0).map_or(0, |offset| offset.current);
+    println!(
+        "curve: {} points, clock range {range} MHz, global offset {offset:+}",
+        points.len()
+    );
+    for (i, point) in points.iter().enumerate() {
+        if i % 8 != 0 && i + 1 != points.len() {
+            continue;
+        }
+        println!(
+            "  idx {:3}  {:5} -> {:5} MHz  @ {:4} mV  offset {:+}",
+            point.index, point.base_freq, point.freq, point.voltage, point.freq_offset
+        );
+    }
+}
+
+pub async fn lock(args: &LockArgs, ctx: CliContext<'_>) -> Result<()> {
+    let id = ctx.current_gpu_id().await?;
+    let entries = ctx.client.list_devices().await?;
+    let index = entries
+        .iter()
+        .position(|entry| entry.id == id)
+        .context("GPU not found in the device list")?;
+
+    let mut command = tokio::process::Command::new("nvidia-smi");
+    command.args(["-i", &index.to_string()]);
+    match args.limit {
+        LockLimit::Off => command.arg("-rgc"),
+        LockLimit::Mhz(limit) => command.args(["-lgc", &format!("{limit},{limit}")]),
+    };
+
+    let output = command.output().await.context("Could not run nvidia-smi")?;
+    if !output.status.success() {
+        let message = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        anyhow::bail!("nvidia-smi failed: {}", message.trim());
+    }
+
+    match args.limit {
+        LockLimit::Off => println!("GPU core clock lock cleared"),
+        LockLimit::Mhz(limit) => println!("GPU core clock locked to {limit} MHz"),
+    }
+    Ok(())
 }
 
 fn print_stats(id: &str, stats: &DeviceStats) {
