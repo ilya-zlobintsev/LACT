@@ -1,7 +1,8 @@
-use crate::CliContext;
+use crate::{CliContext, subcommands::power_level_label};
 use anyhow::{Context, Result, bail};
 use lact_client::DaemonClient;
 use lact_schema::{DeviceStats, args::cli::BenchArgs};
+use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
@@ -16,12 +17,13 @@ enum Outcome {
 
 pub async fn bench(args: &BenchArgs, ctx: CliContext<'_>) -> Result<()> {
     let id = ctx.current_gpu_id().await?;
+    let json_output = ctx.args.json;
     let probe_timeout = Duration::from_millis(args.watchdog_timeout);
 
     let stats = probe(&id, probe_timeout)
         .await
         .context("GPU did not respond before starting the command")?;
-    println!("{}", format_sample(&stats, Duration::ZERO));
+    print_sample(&stats, Duration::ZERO, json_output);
 
     let (program, rest) = args.command.split_first().context("No command given")?;
     let mut child = tokio::process::Command::new(program)
@@ -42,7 +44,7 @@ pub async fn bench(args: &BenchArgs, ctx: CliContext<'_>) -> Result<()> {
                 match probe(&id, probe_timeout).await {
                     Ok(stats) => {
                         failures = 0;
-                        println!("{}", format_sample(&stats, started.elapsed()));
+                        print_sample(&stats, started.elapsed(), json_output);
                         samples.push(stats);
                     }
                     Err(err) => {
@@ -62,17 +64,46 @@ pub async fn bench(args: &BenchArgs, ctx: CliContext<'_>) -> Result<()> {
         Outcome::Hung => {
             child.kill().await.context("Could not kill command")?;
             let _ = child.wait().await;
-            print_summary(&id, &Summary::from_samples(&samples), started.elapsed());
+            print_summary(
+                &id,
+                &Summary::from_samples(&samples),
+                started.elapsed(),
+                json_output,
+            );
             bail!("GPU {id} stopped responding; command killed");
         }
     };
 
-    print_summary(&id, &Summary::from_samples(&samples), started.elapsed());
+    print_summary(
+        &id,
+        &Summary::from_samples(&samples),
+        started.elapsed(),
+        json_output,
+    );
 
     if !status.success() {
         bail!("Command failed: {status}");
     }
     Ok(())
+}
+
+fn print_sample(stats: &DeviceStats, elapsed: Duration, json_output: bool) {
+    if json_output {
+        println!(
+            "{}",
+            json!({"elapsed_s": elapsed.as_secs(), "stats": stats})
+        );
+    } else {
+        println!("{}", format_sample(stats, elapsed));
+    }
+}
+
+fn active_pstate(stats: &DeviceStats) -> Option<String> {
+    stats
+        .active_power_states
+        .as_ref()?
+        .core
+        .map(power_level_label)
 }
 
 async fn probe(id: &str, timeout: Duration) -> Result<DeviceStats> {
@@ -122,6 +153,9 @@ fn format_sample(stats: &DeviceStats, elapsed: Duration) -> String {
     {
         let _ = write!(out, " {voltage}mV");
     }
+    if let Some(pstate) = active_pstate(stats) {
+        let _ = write!(out, " {pstate}");
+    }
     if let Some(pwm) = stats.fan.pwm_current {
         let _ = write!(out, " fan {:.0}%", f64::from(pwm) / 255.0 * 100.0);
     }
@@ -156,9 +190,11 @@ struct Summary {
     max_temps: BTreeMap<String, f32>,
     power_avg: Option<f64>,
     power_max: Option<f64>,
+    voltage_avg: Option<f64>,
     clock_avg: Option<f64>,
     clock_max: Option<u64>,
     vram_clock_max: Option<u64>,
+    pstates: BTreeSet<String>,
     throttles: BTreeSet<String>,
 }
 
@@ -168,10 +204,6 @@ impl Summary {
             samples: samples.len(),
             ..Default::default()
         };
-        let mut power_sum = 0.0;
-        let mut power_count = 0u32;
-        let mut clock_sum = 0u64;
-        let mut clock_count = 0u32;
 
         for stats in samples {
             for (name, entry) in &stats.temps {
@@ -181,23 +213,56 @@ impl Summary {
                 }
             }
             if let Some(power) = stats.power.current {
-                power_sum += power;
-                power_count += 1;
                 summary.power_max = Some(summary.power_max.unwrap_or(power).max(power));
             }
             if let Some(clock) = stats.clockspeed.gpu_clockspeed {
-                clock_sum += clock;
-                clock_count += 1;
                 summary.clock_max = Some(summary.clock_max.unwrap_or(clock).max(clock));
             }
             if let Some(clock) = stats.clockspeed.vram_clockspeed {
                 summary.vram_clock_max = Some(summary.vram_clock_max.unwrap_or(clock).max(clock));
             }
             summary.throttles.extend(throttle_kinds(stats));
+            if let Some(pstate) = active_pstate(stats) {
+                summary.pstates.insert(pstate);
+            }
         }
 
+        // Average over loaded samples when busy data exists, so idle gaps
+        // between bursts do not drag the numbers down.
+        let active = samples
+            .iter()
+            .filter(|stats| stats.busy_percent.unwrap_or(0) > 0)
+            .collect::<Vec<_>>();
+        let avg_source = if active.is_empty() {
+            samples.iter().collect::<Vec<_>>()
+        } else {
+            active
+        };
+        let mut power_sum = 0.0;
+        let mut power_count = 0u32;
+        let mut voltage_sum = 0.0;
+        let mut voltage_count = 0u32;
+        let mut clock_sum = 0u64;
+        let mut clock_count = 0u32;
+        for stats in avg_source {
+            if let Some(power) = stats.power.current {
+                power_sum += power;
+                power_count += 1;
+            }
+            if let Some(voltage) = stats.voltage.gpu {
+                voltage_sum += voltage as f64;
+                voltage_count += 1;
+            }
+            if let Some(clock) = stats.clockspeed.gpu_clockspeed {
+                clock_sum += clock;
+                clock_count += 1;
+            }
+        }
         if power_count > 0 {
             summary.power_avg = Some(power_sum / f64::from(power_count));
+        }
+        if voltage_count > 0 {
+            summary.voltage_avg = Some(voltage_sum / f64::from(voltage_count));
         }
         if clock_count > 0 {
             summary.clock_avg = Some(clock_sum as f64 / f64::from(clock_count));
@@ -206,7 +271,29 @@ impl Summary {
     }
 }
 
-fn print_summary(id: &str, summary: &Summary, elapsed: Duration) {
+fn summary_json(id: &str, summary: &Summary, elapsed: Duration) -> serde_json::Value {
+    json!({
+        "gpu": id,
+        "elapsed_s": elapsed.as_secs(),
+        "samples": summary.samples,
+        "max_temps": summary.max_temps,
+        "power_avg_w": summary.power_avg,
+        "power_max_w": summary.power_max,
+        "voltage_avg_mv": summary.voltage_avg,
+        "clock_avg_mhz": summary.clock_avg,
+        "clock_max_mhz": summary.clock_max,
+        "vram_clock_max_mhz": summary.vram_clock_max,
+        "pstates": summary.pstates,
+        "throttle": summary.throttles,
+    })
+}
+
+fn print_summary(id: &str, summary: &Summary, elapsed: Duration, json_output: bool) {
+    if json_output {
+        println!("{}", summary_json(id, summary, elapsed));
+        return;
+    }
+
     println!(
         "--- gpu {id}  {}s  samples={}",
         elapsed.as_secs(),
@@ -225,6 +312,9 @@ fn print_summary(id: &str, summary: &Summary, elapsed: Duration) {
         let max = summary.power_max.unwrap_or(power);
         println!("power: avg {power:.0} W, max {max:.0} W");
     }
+    if let Some(voltage) = summary.voltage_avg {
+        println!("voltage: avg {voltage:.0} mV");
+    }
     if let Some(clock) = summary.clock_avg {
         let mut line = format!("clocks: avg {clock:.0} MHz");
         if let Some(max) = summary.clock_max {
@@ -234,6 +324,15 @@ fn print_summary(id: &str, summary: &Summary, elapsed: Duration) {
             let _ = write!(line, ", mem max {max} MHz");
         }
         println!("{line}");
+    }
+    if !summary.pstates.is_empty() {
+        let states = summary
+            .pstates
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!("power states: {states}");
     }
     let throttles = if summary.throttles.is_empty() {
         "none".to_owned()
@@ -251,8 +350,10 @@ fn print_summary(id: &str, summary: &Summary, elapsed: Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use amdgpu_sysfs::hw_mon::Temperature;
-    use lact_schema::{ClockspeedStats, FanStats, PowerStats, TemperatureEntry, VoltageStats};
+    use amdgpu_sysfs::{gpu_handle::PowerLevelId, hw_mon::Temperature};
+    use lact_schema::{
+        ActivePowerStates, ClockspeedStats, FanStats, PowerStats, TemperatureEntry, VoltageStats,
+    };
 
     fn stats(
         temp: f32,
@@ -315,10 +416,71 @@ mod tests {
         assert_eq!(summary.clock_avg, Some(1850.0));
         assert_eq!(summary.clock_max, Some(1900));
         assert_eq!(summary.vram_clock_max, Some(7500));
+        assert_eq!(summary.voltage_avg, Some(900.0));
+        assert!(summary.pstates.is_empty());
         assert_eq!(
             summary.throttles,
             BTreeSet::from(["Power".to_owned(), "Thermal".to_owned()])
         );
+    }
+
+    #[test]
+    fn summary_averages_only_busy_samples() {
+        let mut idle = stats(30.0, 40.0, 10.0, 210, 405, "Power");
+        idle.busy_percent = Some(0);
+        idle.voltage.gpu = Some(500);
+        idle.active_power_states = Some(ActivePowerStates {
+            core: Some(PowerLevelId::Index(8)),
+            ..Default::default()
+        });
+        let mut loaded = stats(70.0, 80.0, 200.0, 1900, 7300, "Power");
+        loaded.busy_percent = Some(100);
+        loaded.active_power_states = Some(ActivePowerStates {
+            core: Some(PowerLevelId::Index(2)),
+            ..Default::default()
+        });
+        let mut loaded2 = stats(71.0, 82.0, 210.0, 1800, 7300, "Power");
+        loaded2.busy_percent = Some(100);
+        loaded2.active_power_states = loaded.active_power_states;
+
+        let summary = Summary::from_samples(&[idle, loaded, loaded2]);
+        assert_eq!(summary.samples, 3);
+        assert_eq!(summary.power_avg, Some(205.0));
+        assert_eq!(summary.power_max, Some(210.0));
+        assert_eq!(summary.clock_avg, Some(1850.0));
+        assert_eq!(summary.voltage_avg, Some(900.0));
+        assert_eq!(
+            summary.pstates,
+            BTreeSet::from(["P8".to_owned(), "P2".to_owned()])
+        );
+        assert_eq!(summary.max_temps["GPU"], 71.0);
+    }
+
+    #[test]
+    fn summary_json_has_aggregated_fields() {
+        let samples = vec![stats(60.0, 80.0, 200.0, 1800, 7300, "Power")];
+        let summary = Summary::from_samples(&samples);
+        let value = summary_json("gpu0", &summary, Duration::from_secs(30));
+        assert_eq!(value["gpu"], "gpu0");
+        assert_eq!(value["elapsed_s"], 30);
+        assert_eq!(value["samples"], 1);
+        assert_eq!(value["max_temps"]["GPU"], 60.0);
+        assert_eq!(value["power_avg_w"], 200.0);
+        assert_eq!(value["power_max_w"], 200.0);
+        assert_eq!(value["voltage_avg_mv"], 900.0);
+        assert_eq!(value["clock_avg_mhz"], 1800.0);
+        assert_eq!(value["clock_max_mhz"], 1800);
+        assert_eq!(value["vram_clock_max_mhz"], 7300);
+        assert_eq!(value["throttle"][0], "Power");
+    }
+
+    #[test]
+    fn sample_json_includes_stats() {
+        let stats = stats(60.0, 80.0, 200.0, 1800, 7300, "Power");
+        let value = json!({"elapsed_s": 12u64, "stats": stats});
+        assert_eq!(value["elapsed_s"], 12);
+        assert_eq!(value["stats"]["power"]["current"], 200.0);
+        assert_eq!(value["stats"]["clockspeed"]["gpu_clockspeed"], 1800);
     }
 
     #[test]
@@ -335,6 +497,11 @@ mod tests {
     fn sample_line_formats_fields() {
         let mut zero_voltage = stats(60.0, 80.0, 200.0, 1800, 7300, "Power");
         zero_voltage.voltage.gpu = Some(0);
+        let mut with_pstate = stats(60.0, 80.0, 200.0, 1800, 7300, "Power");
+        with_pstate.active_power_states = Some(ActivePowerStates {
+            core: Some(PowerLevelId::Index(2)),
+            ..Default::default()
+        });
 
         for (stats, expected) in [
             (
@@ -344,6 +511,10 @@ mod tests {
             (
                 zero_voltage,
                 "[  12s] GPU 60°C, GPU Hotspot 80°C 200W 1800MHz mem 7300MHz fan 50% throttle Power",
+            ),
+            (
+                with_pstate,
+                "[  12s] GPU 60°C, GPU Hotspot 80°C 200W 1800MHz mem 7300MHz 900mV P2 fan 50% throttle Power",
             ),
         ] {
             assert_eq!(format_sample(&stats, Duration::from_secs(12)), expected);

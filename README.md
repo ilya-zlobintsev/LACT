@@ -289,12 +289,21 @@ There is also a cli available.
 - Changing GPU settings (clocks, voltages, power limit, fan, performance level):
 
   `lact cli set [OPTIONS]` — options that are left out keep their current value, and
-  `lact cli set` without options prints the current settings. See `lact cli set --help`
-  for the available options.
+  `lact cli set` without options prints the current settings. `--config FILE` loads a
+  full config snapshot first (`lact cli set --json > config.json` to save one). See
+  `lact cli set --help` for the available options.
+
+- Available P-states, clock ranges and offset limits: `lact cli pstates`
+
+- NVIDIA V/F curve: `lact cli curve` (dump; `--full` for every point) and
+  `lact cli curve --offset/--flat/--clear` to edit it
 
 - Running something while logging GPU stats, killing it if the GPU stops responding:
 
   `lact cli bench [OPTIONS] -- <COMMAND...>`
+
+- Add `--json` to any `lact cli` command for machine-readable output (JSON lines for
+  `bench` and `stats --watch`).
 
 - Profiles
   `lact cli profile [COMMAND]`

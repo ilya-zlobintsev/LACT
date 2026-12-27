@@ -1,4 +1,5 @@
 use crate::CliContext;
+use amdgpu_sysfs::gpu_handle::PowerLevelId;
 use anyhow::{Context, Result};
 use lact_schema::{
     ClocksTable, DeviceStats, FanControlMode, NvidiaClocksTable,
@@ -52,7 +53,11 @@ pub async fn stats(args: &StatsArgs, ctx: CliContext<'_>) -> Result<()> {
 
     loop {
         let stats = ctx.client.get_device_stats(&id).await?;
-        print_stats(&id, &stats);
+        if ctx.args.json {
+            println!("{}", serde_json::to_string(&stats)?);
+        } else {
+            print_stats(&id, &stats);
+        }
 
         match args.watch {
             Some(interval) => tokio::time::sleep(Duration::from_secs(interval)).await,
@@ -69,7 +74,11 @@ pub async fn curve(args: &CurveArgs, ctx: CliContext<'_>) -> Result<()> {
     };
 
     let Some(curve) = args.build_curve(&table)? else {
-        print_curve(&table);
+        if ctx.args.json {
+            println!("{}", serde_json::to_string_pretty(&table)?);
+        } else {
+            print_curve(&table, args.full);
+        }
         return Ok(());
     };
 
@@ -78,11 +87,67 @@ pub async fn curve(args: &CurveArgs, ctx: CliContext<'_>) -> Result<()> {
         config.clocks_configuration.nvidia_gpu_vf_curve = curve;
     })
     .await?;
-    println!("GPU {id} V/F curve set ({points} points)");
+    if ctx.args.json {
+        println!("{}", serde_json::json!({"gpu": id, "points": points}));
+    } else {
+        println!("GPU {id} V/F curve set ({points} points)");
+    }
     Ok(())
 }
 
-fn print_curve(table: &NvidiaClocksTable) {
+pub async fn pstates(ctx: CliContext<'_>) -> Result<()> {
+    let id = ctx.current_gpu_id().await?;
+    let info = ctx.client.get_device_clocks_info(&id).await?;
+    if ctx.args.json {
+        println!("{}", serde_json::to_string_pretty(&info)?);
+        return Ok(());
+    }
+    match &info.table {
+        Some(ClocksTable::Nvidia(table)) => {
+            for line in nvidia_pstates_lines(table) {
+                println!("{line}");
+            }
+        }
+        _ => {
+            println!("max_sclk: {}", fmt_setting(info.max_sclk, "MHz"));
+            println!("max_mclk: {}", fmt_setting(info.max_mclk, "MHz"));
+            println!("max_voltage: {}", fmt_setting(info.max_voltage, "mV"));
+            println!("Use --json for the full clocks table");
+        }
+    }
+    Ok(())
+}
+
+fn nvidia_pstates_lines(table: &NvidiaClocksTable) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (label, offsets) in [("Core", &table.gpu_offsets), ("Memory", &table.mem_offsets)] {
+        for (pstate, offset) in offsets {
+            lines.push(format!(
+                "{label} P{pstate}: current {:+} MHz, range {}..{} MHz",
+                offset.current, offset.min, offset.max
+            ));
+        }
+    }
+    for (label, range) in [
+        ("Core clock range", table.gpu_clock_range),
+        ("Memory clock range", table.vram_clock_range),
+        ("Core locked clocks", table.gpu_locked_clocks),
+        ("Memory locked clocks", table.vram_locked_clocks),
+    ] {
+        if let Some((min, max)) = range {
+            lines.push(format!("{label}: {min}-{max} MHz"));
+        }
+    }
+    if let Some(boost) = &table.voltage_boost {
+        lines.push(format!(
+            "Voltage boost: current {}%, range {}..{}%",
+            boost.current, boost.min, boost.max
+        ));
+    }
+    lines
+}
+
+fn print_curve(table: &NvidiaClocksTable, full: bool) {
     let points = &table.gpu_vf_curve;
     let range = table
         .gpu_clock_range
@@ -93,7 +158,7 @@ fn print_curve(table: &NvidiaClocksTable) {
         points.len()
     );
     for (i, point) in points.iter().enumerate() {
-        if i % 8 != 0 && i + 1 != points.len() {
+        if !full && i % 8 != 0 && i + 1 != points.len() {
             continue;
         }
         println!(
@@ -194,6 +259,26 @@ fn print_stats(id: &str, stats: &DeviceStats) {
         );
     }
 
+    if let Some(busy) = stats.busy_percent {
+        println!("Busy: {busy}%");
+    }
+
+    if let Some(states) = &stats.active_power_states {
+        let mut parts = Vec::new();
+        if let Some(core) = states.core {
+            parts.push(format!("core {}", power_level_label(core)));
+        }
+        if let Some(memory) = states.memory {
+            parts.push(format!("memory {}", power_level_label(memory)));
+        }
+        if let Some(pcie) = states.pcie {
+            parts.push(format!("pcie {}", power_level_label(pcie)));
+        }
+        if !parts.is_empty() {
+            println!("Power states: {}", parts.join(", "));
+        }
+    }
+
     if let Some(percent) = stats.fan.percent() {
         print!("Fan Speed: {percent}%");
 
@@ -226,10 +311,15 @@ pub async fn snapshot(ctx: CliContext<'_>) -> Result<()> {
 
 pub async fn set(args: &SetArgs, ctx: CliContext<'_>) -> Result<()> {
     let id = ctx.current_gpu_id().await?;
+    let json = ctx.args.json;
     let mut config = ctx.client.get_gpu_config(&id).await?.unwrap_or_default();
 
     if args.is_empty() {
-        print_settings(&id, &config);
+        if json {
+            println!("{}", serde_json::to_string_pretty(&config)?);
+        } else {
+            print_settings(&id, &config);
+        }
         return Ok(());
     }
 
@@ -255,12 +345,16 @@ pub async fn set(args: &SetArgs, ctx: CliContext<'_>) -> Result<()> {
         anyhow::bail!("Settings were reverted");
     }
 
-    print_settings(&id, &applied);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&applied)?);
+    } else {
+        print_settings(&id, &applied);
+    }
     Ok(())
 }
 
 fn prompt_keep() -> bool {
-    println!("Press Enter to keep the settings, or type anything else to revert them:");
+    eprintln!("Press Enter to keep the settings, or type anything else to revert them:");
     let mut input = String::new();
     matches!(std::io::stdin().read_line(&mut input), Ok(n) if n > 0) && input.trim().is_empty()
 }
@@ -443,6 +537,13 @@ fn print_settings(id: &str, config: &GpuConfig) {
     }
 }
 
+pub(crate) fn power_level_label(id: PowerLevelId) -> String {
+    match id {
+        PowerLevelId::Index(index) => format!("P{index}"),
+        PowerLevelId::Sleep => "S".to_owned(),
+    }
+}
+
 fn fmt_setting<T: Display>(value: Option<T>, unit: &str) -> String {
     value.map_or_else(|| "not set".to_owned(), |value| format!("{value} {unit}"))
 }
@@ -620,4 +721,58 @@ pub async fn reattach(ctx: CliContext<'_>) -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use indexmap::IndexMap;
+    use lact_schema::{
+        NvidiaClockOffset, NvidiaClockOffset as Offset, NvidiaClocksTable, NvidiaVoltageBoost,
+    };
+
+    fn table() -> NvidiaClocksTable {
+        NvidiaClocksTable {
+            gpu_offsets: IndexMap::from([(
+                0,
+                NvidiaClockOffset {
+                    current: 100,
+                    min: -1000,
+                    max: 1000,
+                },
+            )]),
+            mem_offsets: IndexMap::from([(
+                2,
+                Offset {
+                    current: 500,
+                    min: -2000,
+                    max: 3000,
+                },
+            )]),
+            gpu_clock_range: Some((210, 2257)),
+            vram_clock_range: Some((405, 7501)),
+            voltage_boost: Some(NvidiaVoltageBoost {
+                current: 0,
+                min: 0,
+                max: 100,
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn nvidia_pstates_lines_format_ranges() {
+        let lines = nvidia_pstates_lines(&table());
+        assert!(lines.contains(&"Core P0: current +100 MHz, range -1000..1000 MHz".to_owned()));
+        assert!(lines.contains(&"Memory P2: current +500 MHz, range -2000..3000 MHz".to_owned()));
+        assert!(lines.contains(&"Core clock range: 210-2257 MHz".to_owned()));
+        assert!(lines.contains(&"Memory clock range: 405-7501 MHz".to_owned()));
+        assert!(lines.contains(&"Voltage boost: current 0%, range 0..100%".to_owned()));
+    }
+
+    #[test]
+    fn power_level_labels() {
+        assert_eq!(power_level_label(PowerLevelId::Index(2)), "P2");
+        assert_eq!(power_level_label(PowerLevelId::Sleep), "S");
+    }
 }

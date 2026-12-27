@@ -20,6 +20,9 @@ use std::{
 pub struct CliArgs {
     #[arg(short, long)]
     pub gpu_id: Option<String>,
+    /// Output machine-readable JSON
+    #[arg(long, global = true)]
+    pub json: bool,
     #[command(subcommand)]
     pub subcommand: CliCommand,
 }
@@ -37,6 +40,8 @@ pub enum CliCommand {
     Bench(BenchArgs),
     /// Dump or edit the NVIDIA per-point V/F curve
     Curve(CurveArgs),
+    /// Show available P-states, clock ranges and offset limits
+    Pstates,
     /// Pin the NVIDIA core clock via nvidia-smi -lgc (LACT's own clock lock wedges some cards)
     Lock(LockArgs),
     /// Generate debug snapshot
@@ -74,6 +79,9 @@ pub struct CurveArgs {
     /// Last point index to edit, exclusive (defaults to start + 28)
     #[arg(long, requires = "edit", conflicts_with = "clear")]
     pub stop: Option<u8>,
+    /// Print every point when dumping the curve
+    #[arg(long, conflicts_with_all = ["offset", "flat", "clear"])]
+    pub full: bool,
 }
 
 impl CurveArgs {
@@ -317,7 +325,10 @@ pub struct SetArgs {
     /// NVIDIA V/F curve from a JSON file mapping point index to `{"clockspeed_offset":0,"voltage":800}`
     #[arg(long, value_name = "FILE")]
     pub nvidia_vf_curve: Option<PathBuf>,
-    /// Clear clock, voltage and power limit settings before applying other options
+    /// Replace the whole config from a JSON file before applying other options
+    #[arg(long, value_name = "FILE")]
+    pub config: Option<PathBuf>,
+    /// Clear all clock, voltage, V/F curve and power limit settings before applying other options
     #[arg(long)]
     pub reset: bool,
     /// Wait for Enter before keeping the settings; anything else reverts them
@@ -337,6 +348,9 @@ impl SetArgs {
     ///
     /// Returns an error if a curve or state file cannot be read or parsed.
     pub fn apply(&self, config: &mut GpuConfig) -> anyhow::Result<()> {
+        if let Some(path) = &self.config {
+            *config = read_json_file(path)?;
+        }
         if self.reset {
             config.clocks_configuration = ClocksConfiguration::default();
             config.power_cap = None;
@@ -657,6 +671,19 @@ mod tests {
     }
 
     #[test]
+    fn global_json_flag_parses_before_subcommand() {
+        for argv in [
+            vec!["cli", "--json", "set"],
+            vec!["cli", "set", "--json"],
+            vec!["cli", "--json", "-g", "1", "stats"],
+        ] {
+            let parsed = CliArgs::try_parse_from(&argv).unwrap();
+            assert!(parsed.json, "{argv:?}");
+        }
+        assert!(!CliArgs::try_parse_from(["cli", "set"]).unwrap().json);
+    }
+
+    #[test]
     fn set_parses_all_options() {
         let args = parse(&[
             "--power-cap",
@@ -715,6 +742,8 @@ mod tests {
             "3",
             "--fan-auto-threshold",
             "4",
+            "--config",
+            "/tmp/lact-config.json",
             "--reset",
         ])
         .unwrap();
@@ -752,6 +781,7 @@ mod tests {
         assert_eq!(args.fan_spindown_delay, Some(2000));
         assert_eq!(args.fan_change_threshold, Some(3));
         assert_eq!(args.fan_auto_threshold, Some(4));
+        assert_eq!(args.config, Some(PathBuf::from("/tmp/lact-config.json")));
         assert!(args.reset);
         assert!(!args.is_empty());
     }
@@ -937,6 +967,15 @@ mod tests {
     }
 
     #[test]
+    fn curve_full_flag_dumps_all_points() {
+        let args = parse_curve(&["--full"]).unwrap();
+        assert!(args.full);
+        assert!(args.is_dump());
+        assert!(args.build_curve(&nvidia_table()).unwrap().is_none());
+        assert!(parse_curve(&["--full", "--offset", "10"]).is_err());
+    }
+
+    #[test]
     fn curve_rejects_invalid_arguments() {
         for args in [
             vec!["--offset", "1", "--flat", "2", "--start", "0"],
@@ -946,6 +985,7 @@ mod tests {
             vec!["--start", "5"],
             vec!["--stop", "90"],
             vec!["--clear", "--start", "5"],
+            vec!["--full", "--offset", "10"],
         ] {
             assert!(parse_curve(&args).is_err(), "{args:?}");
         }
@@ -1203,11 +1243,37 @@ mod tests {
     }
 
     #[test]
+    fn set_applies_config_file_before_options() {
+        let mut base = GpuConfig {
+            power_cap: Some(300.0),
+            performance_level: Some(PerformanceLevel::High),
+            ..Default::default()
+        };
+        base.clocks_configuration.max_core_clock = Some(1500);
+        let path = temp_json("config", &serde_json::to_string(&base).unwrap());
+
+        let args = parse(&["--config", path.to_str().unwrap(), "--power-cap", "250"]).unwrap();
+        let mut config = base_config();
+        args.apply(&mut config).unwrap();
+
+        assert_eq!(config.power_cap, Some(250.0));
+        assert_eq!(config.clocks_configuration.max_core_clock, Some(1500));
+        assert_eq!(
+            config.clocks_configuration.gpu_clock_offsets.len(),
+            0,
+            "config file should replace the previous config"
+        );
+        assert_eq!(config.performance_level, Some(PerformanceLevel::High));
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn set_fails_on_invalid_curve_files() {
         let invalid = temp_json("invalid", "{not json");
         for args in [
             vec!["--fan-curve", "/nonexistent-lact-curve.json"],
             vec!["--power-states", invalid.to_str().unwrap()],
+            vec!["--config", invalid.to_str().unwrap()],
         ] {
             let mut config = base_config();
             assert!(
