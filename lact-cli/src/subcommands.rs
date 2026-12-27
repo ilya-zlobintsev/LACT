@@ -19,6 +19,9 @@ const PROFILE_DEFAULT: &str = "Default";
 
 pub async fn list_gpus(ctx: CliContext<'_>) -> Result<()> {
     let entries = ctx.client.list_devices().await?;
+    if ctx.args.json {
+        return print_json(&entries);
+    }
     for (i, entry) in entries.into_iter().enumerate() {
         if entry.name.is_some() {
             println!("{i}: {} ({entry}) [{}]", entry.id, entry.device_type);
@@ -31,12 +34,14 @@ pub async fn list_gpus(ctx: CliContext<'_>) -> Result<()> {
 
 pub async fn info(ctx: CliContext<'_>) -> Result<()> {
     let id = ctx.current_gpu_id().await?;
+    let info = ctx.client.get_device_info(&id, Some(false)).await?;
+    if ctx.args.json {
+        return print_json(&info);
+    }
 
     let gpu_line = format!("GPU {id}:");
     println!("{gpu_line}");
     println!("{}", "=".repeat(gpu_line.len()));
-
-    let info = ctx.client.get_device_info(&id, Some(false)).await?;
 
     let elements = info.info_elements();
     for (name, value) in elements {
@@ -305,6 +310,9 @@ fn print_stats(id: &str, stats: &DeviceStats) {
 
 pub async fn snapshot(ctx: CliContext<'_>) -> Result<()> {
     let path = ctx.client.generate_debug_snapshot().await?;
+    if ctx.args.json {
+        return print_json(&serde_json::json!({"snapshot": path}));
+    }
     println!("Generated debug snapshot in {path}");
     Ok(())
 }
@@ -544,6 +552,11 @@ pub(crate) fn power_level_label(id: PowerLevelId) -> String {
     }
 }
 
+fn print_json<T: serde::Serialize>(value: &T) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
+}
+
 fn fmt_setting<T: Display>(value: Option<T>, unit: &str) -> String {
     value.map_or_else(|| "not set".to_owned(), |value| format!("{value} {unit}"))
 }
@@ -574,6 +587,15 @@ pub async fn power_limit(ctx: CliContext<'_>, cmd: Option<&PowerLimitCmd>) -> Re
                 .cap_current
                 .context("No cap reported by the GPU")?;
 
+            if ctx.args.json {
+                print_json(&serde_json::json!({
+                    "current": cap,
+                    "min": stats.power.cap_min,
+                    "max": stats.power.cap_max,
+                }))?;
+                return Ok(());
+            }
+
             print!("Current power limit: {cap}W");
 
             if let (Some(min), Some(max)) = (stats.power.cap_min, stats.power.cap_max) {
@@ -586,7 +608,11 @@ pub async fn power_limit(ctx: CliContext<'_>, cmd: Option<&PowerLimitCmd>) -> Re
                 config.power_cap = Some((*limit).into());
             })
             .await?;
-            println!("Updated power limit to {limit}W");
+            if ctx.args.json {
+                print_json(&serde_json::json!({"power_cap": limit}))?;
+            } else {
+                println!("Updated power limit to {limit}W");
+            }
         }
     }
     Ok(())
@@ -594,7 +620,10 @@ pub async fn power_limit(ctx: CliContext<'_>, cmd: Option<&PowerLimitCmd>) -> Re
 
 pub async fn list_profiles(_: &ProfileArgs, ctx: CliContext<'_>) -> Result<()> {
     let profiles_info = ctx.client.list_profiles(false).await?;
-    println!("{PROFILE_DEFAULT}");
+    if ctx.args.json {
+        return print_json(&profiles_info);
+    }
+    println!("{}", PROFILE_DEFAULT);
     for (name, _rule) in profiles_info.profiles {
         println!("{name}");
     }
@@ -603,43 +632,66 @@ pub async fn list_profiles(_: &ProfileArgs, ctx: CliContext<'_>) -> Result<()> {
 
 pub async fn current_profile(_: &ProfileArgs, ctx: CliContext<'_>) -> Result<()> {
     let profiles_info = ctx.client.list_profiles(false).await?;
-    if let Some(current_profile) = profiles_info.current_profile {
-        println!("{current_profile}");
-    } else {
-        println!("{PROFILE_DEFAULT}");
+    let current = profiles_info
+        .current_profile
+        .as_deref()
+        .unwrap_or(PROFILE_DEFAULT);
+    if ctx.args.json {
+        return print_json(&serde_json::json!({"profile": current}));
     }
+    println!("{current}");
     Ok(())
 }
 
 pub async fn set_profile(args: &SetProfileArgs, ctx: CliContext<'_>) -> Result<()> {
     let new_profile = args.name.trim();
 
-    if new_profile.to_lowercase() == PROFILE_DEFAULT.to_lowercase() {
+    let name = if new_profile.eq_ignore_ascii_case(PROFILE_DEFAULT) {
         ctx.client.set_profile(None, false).await?;
-        println!("{PROFILE_DEFAULT}");
+        PROFILE_DEFAULT.to_owned()
     } else {
         ctx.client
             .set_profile(Some(new_profile.to_string()), false)
             .await?;
-        println!("{new_profile}");
+        new_profile.to_owned()
+    };
+    if ctx.args.json {
+        return print_json(&serde_json::json!({"profile": name}));
     }
+    println!("{name}");
     Ok(())
 }
 
 pub async fn create_profile(args: &CreateProfileArgs, ctx: CliContext<'_>) -> Result<()> {
     let name = args.name.trim();
+    if name.is_empty() {
+        anyhow::bail!("Profile name cannot be empty");
+    }
     if name.eq_ignore_ascii_case(PROFILE_DEFAULT) {
         anyhow::bail!("Cannot create a profile named {PROFILE_DEFAULT}");
     }
     ctx.client
         .create_profile(name.to_owned(), args.base())
         .await?;
+    if ctx.args.json {
+        return print_json(&serde_json::json!({"profile": name}));
+    }
     println!("{name}");
     Ok(())
 }
 
 pub async fn delete_profile(args: &DeleteProfileArgs, ctx: CliContext<'_>) -> Result<()> {
+    if args.name.eq_ignore_ascii_case(PROFILE_DEFAULT) {
+        anyhow::bail!("Cannot delete the {PROFILE_DEFAULT} profile");
+    }
+    ctx.client
+        .get_profile(Some(args.name.clone()))
+        .await?
+        .with_context(|| format!("Profile '{}' not found", args.name))?;
     ctx.client.delete_profile(args.name.clone()).await?;
+    if ctx.args.json {
+        return print_json(&serde_json::json!({"deleted": args.name}));
+    }
     Ok(())
 }
 
@@ -655,15 +707,22 @@ pub async fn set_profile_rule(args: &ProfileRuleArgs, ctx: CliContext<'_>) -> Re
     } else {
         "Profile rule cleared"
     };
+    let has_rule = rule.is_some();
     ctx.client
         .set_profile_rule(args.name.clone(), rule, profile.hooks)
         .await?;
+    if ctx.args.json {
+        return print_json(&serde_json::json!({"profile": args.name, "rule": has_rule}));
+    }
     println!("{message}");
     Ok(())
 }
 
 pub async fn current_auto_switch(_: &ProfileAutoSwitchArgs, ctx: CliContext<'_>) -> Result<()> {
     let auto_switch = ctx.client.list_profiles(false).await?.auto_switch;
+    if ctx.args.json {
+        return print_json(&serde_json::json!({"auto_switch": auto_switch}));
+    }
     if auto_switch {
         println!("enabled");
     } else {
@@ -678,6 +737,9 @@ pub async fn set_auto_switch(
     enable: bool,
 ) -> Result<()> {
     ctx.client.set_profile(None, enable).await?;
+    if ctx.args.json {
+        return print_json(&serde_json::json!({"auto_switch": enable}));
+    }
     if enable {
         println!("enabled");
     } else {
@@ -695,6 +757,9 @@ pub async fn detach(ctx: CliContext<'_>) -> Result<()> {
     let name = ctx.name_for_id(id).await?;
     ctx.client.detach(id).await?;
 
+    if ctx.args.json {
+        return print_json(&serde_json::json!({"gpu": id, "name": name, "detached": true}));
+    }
     if let Some(name) = name {
         println!("Detached GPU '{id}' ({name})");
     } else {
@@ -714,6 +779,9 @@ pub async fn reattach(ctx: CliContext<'_>) -> Result<()> {
 
     let name = ctx.name_for_id(id).await?;
 
+    if ctx.args.json {
+        return print_json(&serde_json::json!({"gpu": id, "name": name, "detached": false}));
+    }
     if let Some(name) = name {
         println!("Reattached GPU '{id}' ({name})");
     } else {
@@ -727,9 +795,7 @@ pub async fn reattach(ctx: CliContext<'_>) -> Result<()> {
 mod tests {
     use super::*;
     use indexmap::IndexMap;
-    use lact_schema::{
-        NvidiaClockOffset, NvidiaClockOffset as Offset, NvidiaClocksTable, NvidiaVoltageBoost,
-    };
+    use lact_schema::{NvidiaClockOffset, NvidiaClocksTable, NvidiaVoltageBoost};
 
     fn table() -> NvidiaClocksTable {
         NvidiaClocksTable {
@@ -743,7 +809,7 @@ mod tests {
             )]),
             mem_offsets: IndexMap::from([(
                 2,
-                Offset {
+                NvidiaClockOffset {
                     current: 500,
                     min: -2000,
                     max: 3000,

@@ -26,8 +26,17 @@ pub async fn bench(args: &BenchArgs, ctx: CliContext<'_>) -> Result<()> {
     print_sample(&stats, Duration::ZERO, json_output);
 
     let (program, rest) = args.command.split_first().context("No command given")?;
-    let mut child = tokio::process::Command::new(program)
-        .args(rest)
+    let mut command = tokio::process::Command::new(program);
+    command.args(rest);
+    if json_output {
+        // Keep stdout machine-readable: send the child's stdout to stderr too.
+        let stderr = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/stderr")
+            .context("Could not open /dev/stderr")?;
+        command.stdout(stderr);
+    }
+    let mut child = command
         .spawn()
         .with_context(|| format!("Could not start '{program}'"))?;
 
@@ -35,6 +44,7 @@ pub async fn bench(args: &BenchArgs, ctx: CliContext<'_>) -> Result<()> {
     let mut ticker = tokio::time::interval(Duration::from_secs(args.interval));
     ticker.tick().await;
     let mut failures = 0u32;
+    let mut last_probe_error = None;
     let mut samples = Vec::new();
 
     let outcome = loop {
@@ -49,6 +59,7 @@ pub async fn bench(args: &BenchArgs, ctx: CliContext<'_>) -> Result<()> {
                     }
                     Err(err) => {
                         failures += 1;
+                        last_probe_error = Some(format!("{err:#}"));
                         eprintln!("probe failed ({failures}/{}): {err:#}", args.max_failures);
                         if failures >= args.max_failures {
                             break Outcome::Hung;
@@ -70,7 +81,8 @@ pub async fn bench(args: &BenchArgs, ctx: CliContext<'_>) -> Result<()> {
                 started.elapsed(),
                 json_output,
             );
-            bail!("GPU {id} stopped responding; command killed");
+            let reason = last_probe_error.as_deref().unwrap_or("probe failed");
+            bail!("GPU {id} stopped responding or daemon unreachable ({reason}); command killed");
         }
     };
 

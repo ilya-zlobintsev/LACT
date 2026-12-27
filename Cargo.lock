@@ -1590,6 +1590,7 @@ dependencies = [
  "indexmap",
  "lact-client",
  "lact-schema",
+ "serde",
  "serde_json",
  "tokio",
 ]

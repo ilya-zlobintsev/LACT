@@ -8,6 +8,7 @@ lact-client = { path = "../lact-client" }
 lact-schema = { path = "../lact-schema", features = ["args"] }
 anyhow = { workspace = true }
 amdgpu-sysfs = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["rt", "time", "process", "macros"] }
 

@@ -302,8 +302,8 @@ There is also a cli available.
 
   `lact cli bench [OPTIONS] -- <COMMAND...>`
 
-- Add `--json` to any `lact cli` command for machine-readable output (JSON lines for
-  `bench` and `stats --watch`).
+- Add `--json` to `lact cli` commands for machine-readable output (JSON lines for
+  `bench` and `stats --watch`; in bench JSON mode the child's stdout goes to stderr).
 
 - Profiles
   `lact cli profile [COMMAND]`
