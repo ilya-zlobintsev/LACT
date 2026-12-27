@@ -57,6 +57,7 @@ pub enum CliCommand {
 }
 
 #[derive(Parser, Clone, Default, PartialEq)]
+#[command(group = clap::ArgGroup::new("edit").args(["offset", "flat"]).multiple(true))]
 pub struct CurveArgs {
     /// Per-point clock offset in MHz to set on the points in --start..--stop
     #[arg(long, allow_hyphen_values = true, conflicts_with_all = ["flat", "clear"])]
@@ -68,10 +69,10 @@ pub struct CurveArgs {
     #[arg(long)]
     pub clear: bool,
     /// First point index to edit
-    #[arg(long)]
+    #[arg(long, requires = "edit", conflicts_with = "clear")]
     pub start: Option<u8>,
     /// Last point index to edit, exclusive (defaults to start + 28)
-    #[arg(long)]
+    #[arg(long, requires = "edit", conflicts_with = "clear")]
     pub stop: Option<u8>,
 }
 
@@ -938,6 +939,9 @@ mod tests {
             vec!["--offset", "1", "--clear"],
             vec!["--flat", "2000"],
             vec!["--start", "256"],
+            vec!["--start", "5"],
+            vec!["--stop", "90"],
+            vec!["--clear", "--start", "5"],
         ] {
             assert!(parse_curve(&args).is_err(), "{args:?}");
         }
