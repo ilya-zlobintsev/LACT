@@ -322,6 +322,16 @@ mod tests {
     }
 
     #[test]
+    fn throttle_kinds_includes_details() {
+        let mut stats = stats(60.0, 80.0, 200.0, 1800, 7300, "Power");
+        stats.throttle_info = Some(BTreeMap::from([(
+            "Power".to_owned(),
+            vec!["SW_POWER_CAP".to_owned(), "HW_SLOWDOWN".to_owned()],
+        )]));
+        assert_eq!(throttle_kinds(&stats), ["Power(SW_POWER_CAP, HW_SLOWDOWN)"]);
+    }
+
+    #[test]
     fn sample_line_formats_fields() {
         let mut zero_voltage = stats(60.0, 80.0, 200.0, 1800, 7300, "Power");
         zero_voltage.voltage.gpu = Some(0);

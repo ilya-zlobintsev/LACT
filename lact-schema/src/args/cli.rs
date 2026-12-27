@@ -914,6 +914,10 @@ mod tests {
         assert_eq!(*curve.keys().last().unwrap(), 79);
         assert_eq!(curve.len(), 28);
 
+        let stop_only = parse_curve(&["--offset", "25", "--stop", "54"]).unwrap();
+        let curve = stop_only.build_curve(&table).unwrap().unwrap();
+        assert_eq!(curve.keys().copied().collect::<Vec<_>>(), [52, 53]);
+
         let flat = parse_curve(&["--flat", "1100", "--start", "1"]).unwrap();
         let curve = flat.build_curve(&table).unwrap().unwrap();
         assert_eq!(curve[&0].clockspeed_offset, 0);
