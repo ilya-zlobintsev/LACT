@@ -1,10 +1,17 @@
 use crate::CliContext;
 use anyhow::{Context, Result};
 use lact_schema::{
-    FanControlMode,
-    args::cli::{PowerLimitCmd, ProfileArgs, ProfileAutoSwitchArgs, SetProfileArgs},
+    DeviceStats, FanControlMode,
+    args::cli::{
+        PowerLimitCmd, ProfileArgs, ProfileAutoSwitchArgs, SetArgs, SetProfileArgs, StatsArgs,
+    },
+    config::GpuConfig,
+    request::ConfirmCommand,
 };
-use std::fmt::Write;
+use std::{
+    fmt::{Debug, Display, Write},
+    time::Duration,
+};
 
 const PROFILE_DEFAULT: &str = "Default";
 
@@ -39,15 +46,24 @@ pub async fn info(ctx: CliContext<'_>) -> Result<()> {
     Ok(())
 }
 
-pub async fn stats(ctx: CliContext<'_>) -> Result<()> {
+pub async fn stats(args: &StatsArgs, ctx: CliContext<'_>) -> Result<()> {
     let id = ctx.current_gpu_id().await?;
 
+    loop {
+        let stats = ctx.client.get_device_stats(&id).await?;
+        print_stats(&id, &stats);
+
+        match args.watch {
+            Some(interval) => tokio::time::sleep(Duration::from_secs(interval)).await,
+            None => return Ok(()),
+        }
+    }
+}
+
+fn print_stats(id: &str, stats: &DeviceStats) {
     let gpu_line = format!("GPU {id}:");
     println!("{gpu_line}");
     println!("{}", "=".repeat(gpu_line.len()));
-
-    // let info = ctx.client.get_device_info(&id).await?;
-    let stats = ctx.client.get_device_stats(&id).await?;
 
     if let Some(gpu_clock) = stats.clockspeed.gpu_clockspeed {
         println!("GPU Clockspeed: {gpu_clock} MHz");
@@ -90,7 +106,7 @@ pub async fn stats(ctx: CliContext<'_>) -> Result<()> {
         );
     }
 
-    if let Some(throttle_info) = stats.throttle_info {
+    if let Some(throttle_info) = &stats.throttle_info {
         let type_text: Vec<String> = throttle_info
             .iter()
             .map(|(throttle_type, details)| {
@@ -134,14 +150,130 @@ pub async fn stats(ctx: CliContext<'_>) -> Result<()> {
             "Automatic"
         }
     );
-
-    Ok(())
 }
 
 pub async fn snapshot(ctx: CliContext<'_>) -> Result<()> {
     let path = ctx.client.generate_debug_snapshot().await?;
     println!("Generated debug snapshot in {path}");
     Ok(())
+}
+
+pub async fn set(args: &SetArgs, ctx: CliContext<'_>) -> Result<()> {
+    let id = ctx.current_gpu_id().await?;
+    let mut config = ctx.client.get_gpu_config(&id).await?.unwrap_or_default();
+
+    if args.is_empty() {
+        print_settings(&id, &config);
+        return Ok(());
+    }
+
+    args.apply(&mut config);
+    ctx.client
+        .set_gpu_config(&id, config.clone())
+        .await
+        .context("Failed to apply config")?;
+
+    let keep = !args.confirm || prompt_keep();
+    let command = if keep {
+        ConfirmCommand::Confirm
+    } else {
+        ConfirmCommand::Revert
+    };
+    ctx.client
+        .confirm_pending_config(command)
+        .await
+        .context("Failed to confirm config")?;
+
+    let applied = ctx.client.get_gpu_config(&id).await?.unwrap_or_default();
+    if applied != config {
+        anyhow::bail!("Settings were reverted");
+    }
+
+    print_settings(&id, &applied);
+    Ok(())
+}
+
+fn prompt_keep() -> bool {
+    println!("Press Enter to keep the settings, or type anything else to revert them:");
+    let mut input = String::new();
+    matches!(std::io::stdin().read_line(&mut input), Ok(n) if n > 0) && input.trim().is_empty()
+}
+
+fn print_settings(id: &str, config: &GpuConfig) {
+    let gpu_line = format!("GPU {id} settings:");
+    println!("{gpu_line}");
+    println!("{}", "=".repeat(gpu_line.len()));
+
+    let clocks = &config.clocks_configuration;
+    println!("Power limit: {}", fmt_setting(config.power_cap, "W"));
+    println!(
+        "Max core clock: {}",
+        fmt_setting(clocks.max_core_clock, "MHz")
+    );
+    println!(
+        "Min core clock: {}",
+        fmt_setting(clocks.min_core_clock, "MHz")
+    );
+    println!(
+        "Max memory clock: {}",
+        fmt_setting(clocks.max_memory_clock, "MHz")
+    );
+    println!(
+        "Min memory clock: {}",
+        fmt_setting(clocks.min_memory_clock, "MHz")
+    );
+    println!("Max voltage: {}", fmt_setting(clocks.max_voltage, "mV"));
+    println!("Min voltage: {}", fmt_setting(clocks.min_voltage, "mV"));
+    println!(
+        "Performance level: {}",
+        debug_setting(config.performance_level)
+    );
+    println!(
+        "PowerMizer mode: {}",
+        debug_setting(config.power_mizer_mode)
+    );
+    println!(
+        "Target temperature: {}",
+        fmt_setting(config.nvidia_thermal_options.target_temperature, "°C")
+    );
+    println!("Voltage boost: {}", fmt_setting(clocks.voltage_boost, "%"));
+    println!(
+        "Core clock offsets: {}",
+        fmt_offsets(&clocks.gpu_clock_offsets)
+    );
+    println!(
+        "Memory clock offsets: {}",
+        fmt_offsets(&clocks.mem_clock_offsets)
+    );
+
+    let fan = match config.fan_control_settings.as_ref() {
+        _ if !config.fan_control_enabled => "auto".to_owned(),
+        Some(settings) if settings.mode == FanControlMode::Static => {
+            format!("static {:.0}%", settings.static_speed * 100.0)
+        }
+        _ => "curve".to_owned(),
+    };
+    println!("Fan control: {fan}");
+}
+
+fn fmt_setting<T: Display>(value: Option<T>, unit: &str) -> String {
+    value.map_or_else(|| "not set".to_owned(), |value| format!("{value} {unit}"))
+}
+
+fn debug_setting<T: Debug>(value: Option<T>) -> String {
+    value.map_or_else(|| "not set".to_owned(), |value| format!("{value:?}"))
+}
+
+fn fmt_offsets<'a>(offsets: impl IntoIterator<Item = (&'a u32, &'a i32)>) -> String {
+    let entries = offsets
+        .into_iter()
+        .map(|(pstate, offset)| format!("pstate {pstate}: {offset:+} MHz"))
+        .collect::<Vec<_>>();
+    if entries.is_empty() {
+        "not set".to_owned()
+    } else {
+        entries.join(", ")
+    }
 }
 
 pub async fn power_limit(ctx: CliContext<'_>, cmd: Option<&PowerLimitCmd>) -> Result<()> {

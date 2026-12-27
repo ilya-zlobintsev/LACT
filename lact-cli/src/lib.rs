@@ -5,7 +5,7 @@ mod subcommands;
 
 use crate::subcommands::{
     current_auto_switch, current_profile, detach, info, list_gpus, list_profiles, power_limit,
-    reattach, set_auto_switch, set_profile, snapshot, stats,
+    reattach, set, set_auto_switch, set_profile, snapshot, stats,
 };
 use anyhow::{Context, Result, bail};
 use lact_client::DaemonClient;
@@ -34,8 +34,9 @@ pub fn run(args: CliArgs) -> Result<()> {
         match &args.subcommand {
             CliCommand::List => list_gpus(ctx).await,
             CliCommand::Info => info(ctx).await,
-            CliCommand::Stats => stats(ctx).await,
+            CliCommand::Stats(stats_args) => stats(stats_args, ctx).await,
             CliCommand::Snapshot => snapshot(ctx).await,
+            CliCommand::Set(set_args) => set(set_args, ctx).await,
             CliCommand::PowerLimit { cmd } => power_limit(ctx, cmd.as_ref()).await,
             CliCommand::Profile(profile_args) => match &profile_args.subcommand {
                 None => current_profile(profile_args, ctx).await,

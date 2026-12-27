@@ -286,6 +286,12 @@ There is also a cli available.
   Link Speed: 8 GT/s PCIe gen 3 x8
   ```
 
+- Changing GPU settings (clocks, voltages, power limit, fan, performance level):
+
+  `lact cli set [OPTIONS]` — options that are left out keep their current value, and
+  `lact cli set` without options prints the current settings. See `lact cli set --help`
+  for the available options.
+
 - Profiles
   `lact cli profile [COMMAND]`
 
