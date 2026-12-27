@@ -1,5 +1,5 @@
 use crate::{
-    FanControlMode, NvidiaClocksTable, ProcessProfileRule, ProfileRule,
+    FanControlMode, NvidiaClocksTable, ProcessProfileRule, ProfileRule, TemperatureKey,
     config::{ClocksConfiguration, FanCurve, GpuConfig, NvidiaCurvePoint},
     request::ProfileBase,
 };
@@ -271,6 +271,18 @@ pub struct SetArgs {
     /// Core voltage offset in mV (AMD)
     #[arg(long, allow_hyphen_values = true)]
     pub voltage_offset: Option<i32>,
+    /// NVIDIA XBAR clock offset in MHz
+    #[arg(long, allow_hyphen_values = true)]
+    pub xbar_clock_offset: Option<i32>,
+    /// NVIDIA SYS clock offset in MHz
+    #[arg(long, allow_hyphen_values = true)]
+    pub sys_clock_offset: Option<i32>,
+    /// NVIDIA XBAR voltage offset in mV
+    #[arg(long, allow_hyphen_values = true)]
+    pub xbar_voltage_offset: Option<i32>,
+    /// NVIDIA SYS voltage offset in mV
+    #[arg(long, allow_hyphen_values = true)]
+    pub sys_voltage_offset: Option<i32>,
     /// AMD PMFW acoustic limit in RPM
     #[arg(long)]
     pub pmfw_acoustic_limit: Option<u32>,
@@ -383,30 +395,35 @@ impl SetArgs {
             clocks.nvidia_gpu_vf_curve = read_json_file(path)?;
         }
 
+        let domains = &mut clocks.nvidia_clock_domains;
+        domains.xbar_clock_offset = self.xbar_clock_offset.or(domains.xbar_clock_offset);
+        domains.sys_clock_offset = self.sys_clock_offset.or(domains.sys_clock_offset);
+        domains.xbar_voltage_offset = self.xbar_voltage_offset.or(domains.xbar_voltage_offset);
+        domains.sys_voltage_offset = self.sys_voltage_offset.or(domains.sys_voltage_offset);
+
         if let Some(speed) = self.fan_speed {
             config.fan_control_enabled = true;
             let settings = config.fan_control_settings.get_or_insert_default();
             settings.mode = FanControlMode::Static;
-            settings.static_speed = f32::from(speed) / 100.0;
+            settings.static_speed = Some(f32::from(speed) / 100.0);
         }
 
         if let Some(path) = &self.fan_curve {
             config.fan_control_enabled = true;
             let settings = config.fan_control_settings.get_or_insert_default();
             settings.mode = FanControlMode::Curve;
-            settings.curve = FanCurve(read_json_file(path)?);
+            settings.curve = Some(FanCurve(read_json_file(path)?));
         }
 
         if let Some(key) = &self.fan_temperature_key {
             config
                 .fan_control_settings
                 .get_or_insert_default()
-                .temperature_key
-                .clone_from(key);
+                .temperature_key = Some(TemperatureKey::from(key.as_str()));
         }
 
         if let Some(settings) = &mut config.fan_control_settings {
-            settings.interval_ms = self.fan_interval.unwrap_or(settings.interval_ms);
+            settings.interval_ms = self.fan_interval.or(settings.interval_ms);
             settings.spindown_delay_ms = self.fan_spindown_delay.or(settings.spindown_delay_ms);
             settings.change_threshold = self.fan_change_threshold.or(settings.change_threshold);
             settings.auto_threshold = self.fan_auto_threshold.or(settings.auto_threshold);
@@ -718,6 +735,14 @@ mod tests {
             "25",
             "--voltage-offset",
             "-50",
+            "--xbar-clock-offset",
+            "100",
+            "--sys-clock-offset",
+            "-100",
+            "--xbar-voltage-offset",
+            "50",
+            "--sys-voltage-offset",
+            "-50",
             "--pmfw-acoustic-limit",
             "3000",
             "--pmfw-acoustic-target",
@@ -769,6 +794,10 @@ mod tests {
         assert_eq!(args.target_temperature, Some(83));
         assert_eq!(args.voltage_boost, Some(25));
         assert_eq!(args.voltage_offset, Some(-50));
+        assert_eq!(args.xbar_clock_offset, Some(100));
+        assert_eq!(args.sys_clock_offset, Some(-100));
+        assert_eq!(args.xbar_voltage_offset, Some(50));
+        assert_eq!(args.sys_voltage_offset, Some(-50));
         assert_eq!(args.pmfw_acoustic_limit, Some(3000));
         assert_eq!(args.pmfw_acoustic_target, Some(1100));
         assert_eq!(args.pmfw_min_pwm, Some(30));
@@ -815,7 +844,7 @@ mod tests {
         assert!(config.fan_control_enabled);
         let fan = config.fan_control_settings.unwrap();
         assert_eq!(fan.mode, FanControlMode::Static);
-        assert!((fan.static_speed - 0.3).abs() <= f32::EPSILON);
+        assert!((fan.static_speed.unwrap() - 0.3).abs() <= f32::EPSILON);
     }
 
     #[test]
@@ -901,6 +930,7 @@ mod tests {
                 0,
                 NvidiaClockOffset {
                     current: 100,
+                    default: 0,
                     min: -1000,
                     max: 1000,
                 },
@@ -1103,6 +1133,18 @@ mod tests {
     }
 
     #[test]
+    fn set_applies_nvidia_clock_domains() {
+        let args = parse(&["--xbar-clock-offset", "120", "--sys-voltage-offset", "-40"]).unwrap();
+        let mut config = base_config();
+        args.apply(&mut config).unwrap();
+
+        let domains = &config.clocks_configuration.nvidia_clock_domains;
+        assert_eq!(domains.xbar_clock_offset, Some(120));
+        assert_eq!(domains.sys_clock_offset, None);
+        assert_eq!(domains.sys_voltage_offset, Some(-40));
+    }
+
+    #[test]
     fn set_auto_fan_disables_fan_control() {
         let mut config = base_config();
         parse(&["--fan-speed", "60"])
@@ -1113,7 +1155,10 @@ mod tests {
 
         parse(&["--auto-fan"]).unwrap().apply(&mut config).unwrap();
         assert!(!config.fan_control_enabled);
-        assert!((config.fan_control_settings.unwrap().static_speed - 0.6).abs() <= f32::EPSILON);
+        assert!(
+            (config.fan_control_settings.unwrap().static_speed.unwrap() - 0.6).abs()
+                <= f32::EPSILON
+        );
     }
 
     fn temp_json(name: &str, contents: &str) -> PathBuf {
@@ -1140,6 +1185,14 @@ mod tests {
 
         let args = parse(&[
             "--voltage-offset",
+            "-50",
+            "--xbar-clock-offset",
+            "100",
+            "--sys-clock-offset",
+            "-100",
+            "--xbar-voltage-offset",
+            "50",
+            "--sys-voltage-offset",
             "-50",
             "--pmfw-acoustic-limit",
             "3000",
@@ -1222,10 +1275,11 @@ mod tests {
         assert!(config.fan_control_enabled);
         let fan = config.fan_control_settings.unwrap();
         assert_eq!(fan.mode, FanControlMode::Curve);
-        assert_eq!(fan.curve.0.get(&40), Some(&0.3));
-        assert_eq!(fan.curve.0.get(&80), Some(&1.0));
-        assert_eq!(fan.temperature_key, "junction");
-        assert_eq!(fan.interval_ms, 1000);
+        let curve = fan.curve.unwrap();
+        assert_eq!(curve.0.get(&40), Some(&0.3));
+        assert_eq!(curve.0.get(&80), Some(&1.0));
+        assert_eq!(fan.temperature_key, Some(TemperatureKey::Junction));
+        assert_eq!(fan.interval_ms, Some(1000));
         assert_eq!(fan.spindown_delay_ms, Some(2000));
         assert_eq!(fan.change_threshold, Some(3));
         assert_eq!(fan.auto_threshold, Some(4));

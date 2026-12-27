@@ -20,10 +20,10 @@ pub async fn bench(args: &BenchArgs, ctx: CliContext<'_>) -> Result<()> {
     let json_output = ctx.args.json;
     let probe_timeout = Duration::from_millis(args.watchdog_timeout);
 
-    let stats = probe(&id, probe_timeout)
+    let initial_stats = probe(&id, probe_timeout)
         .await
         .context("GPU did not respond before starting the command")?;
-    print_sample(&stats, Duration::ZERO, json_output);
+    print_sample(&initial_stats, Duration::ZERO, json_output);
 
     let (program, rest) = args.command.split_first().context("No command given")?;
     let mut command = tokio::process::Command::new(program);
@@ -49,7 +49,7 @@ pub async fn bench(args: &BenchArgs, ctx: CliContext<'_>) -> Result<()> {
 
     let outcome = loop {
         tokio::select! {
-            status = child.wait() => break Outcome::Exited(status.context("Could not wait for command")?),
+            result = child.wait() => break Outcome::Exited(result.context("Could not wait for command")?),
             _ = ticker.tick() => {
                 match probe(&id, probe_timeout).await {
                     Ok(stats) => {
@@ -70,8 +70,8 @@ pub async fn bench(args: &BenchArgs, ctx: CliContext<'_>) -> Result<()> {
         }
     };
 
-    let status = match outcome {
-        Outcome::Exited(status) => status,
+    let exit_status = match outcome {
+        Outcome::Exited(exit_status) => exit_status,
         Outcome::Hung => {
             child.kill().await.context("Could not kill command")?;
             let _ = child.wait().await;
@@ -93,8 +93,8 @@ pub async fn bench(args: &BenchArgs, ctx: CliContext<'_>) -> Result<()> {
         json_output,
     );
 
-    if !status.success() {
-        bail!("Command failed: {status}");
+    if !exit_status.success() {
+        bail!("Command failed: {exit_status}");
     }
     Ok(())
 }
@@ -168,8 +168,8 @@ fn format_sample(stats: &DeviceStats, elapsed: Duration) -> String {
     if let Some(pstate) = active_pstate(stats) {
         let _ = write!(out, " {pstate}");
     }
-    if let Some(pwm) = stats.fan.pwm_current {
-        let _ = write!(out, " fan {:.0}%", f64::from(pwm) / 255.0 * 100.0);
+    if let Some(percent) = stats.fan.percent() {
+        let _ = write!(out, " fan {percent}%");
     }
     let throttles = throttle_kinds(stats);
     if !throttles.is_empty() {
@@ -211,6 +211,7 @@ struct Summary {
 }
 
 impl Summary {
+    #[allow(clippy::cast_precision_loss)]
     fn from_samples(samples: &[DeviceStats]) -> Self {
         let mut summary = Self {
             samples: samples.len(),
@@ -220,7 +221,7 @@ impl Summary {
         for stats in samples {
             for (name, entry) in &stats.temps {
                 if let Some(value) = entry.value.current {
-                    let max = summary.max_temps.entry(name.clone()).or_insert(value);
+                    let max = summary.max_temps.entry(name.to_string()).or_insert(value);
                     *max = max.max(value);
                 }
             }
@@ -364,7 +365,8 @@ mod tests {
     use super::*;
     use amdgpu_sysfs::{gpu_handle::PowerLevelId, hw_mon::Temperature};
     use lact_schema::{
-        ActivePowerStates, ClockspeedStats, FanStats, PowerStats, TemperatureEntry, VoltageStats,
+        ActivePowerStates, ClockspeedStats, FanStats, PowerStats, TemperatureEntry, TemperatureKey,
+        VoltageStats,
     };
 
     fn stats(
@@ -386,8 +388,8 @@ mod tests {
         };
         DeviceStats {
             temps: [
-                ("GPU".to_owned(), temp_entry(temp)),
-                ("GPU Hotspot".to_owned(), temp_entry(hotspot)),
+                (TemperatureKey::from("GPU"), temp_entry(temp)),
+                (TemperatureKey::from("GPU Hotspot"), temp_entry(hotspot)),
             ]
             .into(),
             power: PowerStats {
@@ -404,7 +406,7 @@ mod tests {
                 ..Default::default()
             },
             fan: FanStats {
-                pwm_current: Some(128),
+                pwm_current: Some(0.5),
                 ..Default::default()
             },
             throttle_info: Some(BTreeMap::from([(throttle.to_owned(), vec![])])),
@@ -421,8 +423,8 @@ mod tests {
         let summary = Summary::from_samples(&samples);
 
         assert_eq!(summary.samples, 2);
-        assert_eq!(summary.max_temps["GPU"], 70.0);
-        assert_eq!(summary.max_temps["GPU Hotspot"], 80.0);
+        assert!((summary.max_temps["GPU"] - 70.0).abs() <= f32::EPSILON);
+        assert!((summary.max_temps["GPU Hotspot"] - 80.0).abs() <= f32::EPSILON);
         assert_eq!(summary.power_avg, Some(205.0));
         assert_eq!(summary.power_max, Some(210.0));
         assert_eq!(summary.clock_avg, Some(1850.0));
@@ -465,7 +467,7 @@ mod tests {
             summary.pstates,
             BTreeSet::from(["P8".to_owned(), "P2".to_owned()])
         );
-        assert_eq!(summary.max_temps["GPU"], 71.0);
+        assert!((summary.max_temps["GPU"] - 71.0).abs() <= f32::EPSILON);
     }
 
     #[test]

@@ -107,18 +107,15 @@ pub async fn pstates(ctx: CliContext<'_>) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&info)?);
         return Ok(());
     }
-    match &info.table {
-        Some(ClocksTable::Nvidia(table)) => {
-            for line in nvidia_pstates_lines(table) {
-                println!("{line}");
-            }
+    if let Some(ClocksTable::Nvidia(table)) = &info.table {
+        for line in nvidia_pstates_lines(table) {
+            println!("{line}");
         }
-        _ => {
-            println!("max_sclk: {}", fmt_setting(info.max_sclk, "MHz"));
-            println!("max_mclk: {}", fmt_setting(info.max_mclk, "MHz"));
-            println!("max_voltage: {}", fmt_setting(info.max_voltage, "mV"));
-            println!("Use --json for the full clocks table");
-        }
+    } else {
+        println!("max_sclk: {}", fmt_setting(info.max_sclk, "MHz"));
+        println!("max_mclk: {}", fmt_setting(info.max_mclk, "MHz"));
+        println!("max_voltage: {}", fmt_setting(info.max_voltage, "mV"));
+        println!("Use --json for the full clocks table");
     }
     Ok(())
 }
@@ -430,6 +427,18 @@ fn print_settings(id: &str, config: &GpuConfig) {
         ),
     ];
 
+    let domains = &clocks.nvidia_clock_domains;
+    for (label, value, unit) in [
+        ("XBAR clock offset", domains.xbar_clock_offset, "MHz"),
+        ("SYS clock offset", domains.sys_clock_offset, "MHz"),
+        ("XBAR voltage offset", domains.xbar_voltage_offset, "mV"),
+        ("SYS voltage offset", domains.sys_voltage_offset, "mV"),
+    ] {
+        if let Some(value) = value {
+            lines.push((label.to_owned(), format!("{value:+} {unit}")));
+        }
+    }
+
     for (label, points) in [
         ("GPU V/F curve", clocks.gpu_vf_curve.len()),
         ("Memory V/F curve", clocks.mem_vf_curve.len()),
@@ -497,7 +506,10 @@ fn print_settings(id: &str, config: &GpuConfig) {
     let fan = match &config.fan_control_settings {
         _ if !config.fan_control_enabled => "auto".to_owned(),
         Some(settings) if settings.mode == FanControlMode::Static => {
-            format!("static {:.0}%", settings.static_speed * 100.0)
+            format!(
+                "static {:.0}%",
+                settings.static_speed.unwrap_or_default() * 100.0
+            )
         }
         _ => "curve".to_owned(),
     };
@@ -509,16 +521,22 @@ fn print_settings(id: &str, config: &GpuConfig) {
         if settings.mode == FanControlMode::Curve {
             lines.push((
                 "Fan curve".to_owned(),
-                format!("{} points", settings.curve.0.len()),
+                format!(
+                    "{} points",
+                    settings.curve.as_ref().map_or(0, |curve| curve.0.len())
+                ),
             ));
         }
         lines.push((
             "Fan temperature key".to_owned(),
-            settings.temperature_key.clone(),
+            settings
+                .temperature_key
+                .as_ref()
+                .map_or_else(|| "not set".to_owned(), ToString::to_string),
         ));
         lines.push((
             "Fan interval".to_owned(),
-            format!("{} ms", settings.interval_ms),
+            fmt_setting(settings.interval_ms, "ms"),
         ));
         for (label, value) in [
             (
@@ -623,7 +641,7 @@ pub async fn list_profiles(_: &ProfileArgs, ctx: CliContext<'_>) -> Result<()> {
     if ctx.args.json {
         return print_json(&profiles_info);
     }
-    println!("{}", PROFILE_DEFAULT);
+    println!("{PROFILE_DEFAULT}");
     for (name, _rule) in profiles_info.profiles {
         println!("{name}");
     }
@@ -803,6 +821,7 @@ mod tests {
                 0,
                 NvidiaClockOffset {
                     current: 100,
+                    default: 0,
                     min: -1000,
                     max: 1000,
                 },
@@ -811,6 +830,7 @@ mod tests {
                 2,
                 NvidiaClockOffset {
                     current: 500,
+                    default: 0,
                     min: -2000,
                     max: 3000,
                 },
@@ -819,6 +839,7 @@ mod tests {
             vram_clock_range: Some((405, 7501)),
             voltage_boost: Some(NvidiaVoltageBoost {
                 current: 0,
+                default: 0,
                 min: 0,
                 max: 100,
             }),
