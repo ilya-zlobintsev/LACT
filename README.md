@@ -332,6 +332,14 @@ There is also a cli available.
     Performance
     ```
 
+    - Create, delete, rename, move and set a profile rule:
+
+      `lact cli profile create <NAME> [--from <empty|default|PROFILE>]`  
+      `lact cli profile delete <NAME>`  
+      `lact cli profile rename <NAME> <NEW_NAME>`  
+      `lact cli profile move <NAME> <POSITION>`  
+      `lact cli profile rule <NAME> --process <PROCESS> [--args <ARGS>] | --gamemode | --clear`
+
     - Auto switch profiles
       `lact cli profile auto-switch [COMMAND]`
 

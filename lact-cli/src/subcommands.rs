@@ -3,8 +3,9 @@ use anyhow::{Context, Result};
 use lact_schema::{
     ClocksTable, DeviceStats, FanControlMode, NvidiaClocksTable,
     args::cli::{
-        CurveArgs, LockArgs, LockLimit, PowerLimitCmd, ProfileArgs, ProfileAutoSwitchArgs, SetArgs,
-        SetProfileArgs, StatsArgs,
+        CreateProfileArgs, CurveArgs, DeleteProfileArgs, LockArgs, LockLimit, MoveProfileArgs,
+        PowerLimitCmd, ProfileArgs, ProfileAutoSwitchArgs, ProfileRuleArgs, RenameProfileArgs,
+        SetArgs, SetProfileArgs, StatsArgs,
     },
     config::GpuConfig,
     request::ConfirmCommand,
@@ -496,6 +497,57 @@ pub async fn set_profile(args: &SetProfileArgs, ctx: CliContext<'_>) -> Result<(
             .await?;
         println!("{new_profile}");
     }
+    Ok(())
+}
+
+pub async fn create_profile(args: &CreateProfileArgs, ctx: CliContext<'_>) -> Result<()> {
+    let name = args.name.trim();
+    if name.eq_ignore_ascii_case(PROFILE_DEFAULT) {
+        anyhow::bail!("Cannot create a profile named {PROFILE_DEFAULT}");
+    }
+    ctx.client
+        .create_profile(name.to_owned(), args.base())
+        .await?;
+    println!("{name}");
+    Ok(())
+}
+
+pub async fn delete_profile(args: &DeleteProfileArgs, ctx: CliContext<'_>) -> Result<()> {
+    ctx.client.delete_profile(args.name.clone()).await?;
+    Ok(())
+}
+
+pub async fn rename_profile(args: &RenameProfileArgs, ctx: CliContext<'_>) -> Result<()> {
+    ctx.client
+        .rename_profile(args.name.clone(), args.new_name.clone())
+        .await?;
+    println!("{}", args.new_name);
+    Ok(())
+}
+
+pub async fn move_profile(args: &MoveProfileArgs, ctx: CliContext<'_>) -> Result<()> {
+    ctx.client
+        .move_profile(args.name.clone(), args.position)
+        .await?;
+    Ok(())
+}
+
+pub async fn set_profile_rule(args: &ProfileRuleArgs, ctx: CliContext<'_>) -> Result<()> {
+    let profile = ctx
+        .client
+        .get_profile(Some(args.name.clone()))
+        .await?
+        .with_context(|| format!("Profile '{}' not found", args.name))?;
+    let rule = args.rule();
+    let message = if rule.is_some() {
+        "Profile rule set"
+    } else {
+        "Profile rule cleared"
+    };
+    ctx.client
+        .set_profile_rule(args.name.clone(), rule, profile.hooks)
+        .await?;
+    println!("{message}");
     Ok(())
 }
 

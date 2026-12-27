@@ -1,6 +1,7 @@
 use crate::{
-    FanControlMode, NvidiaClocksTable,
+    FanControlMode, NvidiaClocksTable, ProcessProfileRule, ProfileRule,
     config::{ClocksConfiguration, FanCurve, GpuConfig, NvidiaCurvePoint},
+    request::ProfileBase,
 };
 use amdgpu_sysfs::gpu_handle::PerformanceLevel;
 use anyhow::Context;
@@ -507,6 +508,16 @@ pub enum ProfileCommand {
     Get,
     /// Set profile
     Set(SetProfileArgs),
+    /// Create a profile from the default config, another profile, or empty
+    Create(CreateProfileArgs),
+    /// Delete a profile
+    Delete(DeleteProfileArgs),
+    /// Rename a profile
+    Rename(RenameProfileArgs),
+    /// Move a profile to another position in the list
+    Move(MoveProfileArgs),
+    /// Set or clear the auto-switch rule of a profile
+    Rule(ProfileRuleArgs),
     /// Manage profile auto switching
     AutoSwitch(ProfileAutoSwitchArgs),
 }
@@ -514,6 +525,76 @@ pub enum ProfileCommand {
 #[derive(Parser)]
 pub struct SetProfileArgs {
     pub name: String,
+}
+
+#[derive(Parser)]
+pub struct CreateProfileArgs {
+    pub name: String,
+    /// Source profile, `empty` or `default`
+    #[arg(long, value_name = "SOURCE", default_value = "default")]
+    pub from: String,
+}
+
+impl CreateProfileArgs {
+    pub fn base(&self) -> ProfileBase {
+        if self.from.eq_ignore_ascii_case("empty") {
+            ProfileBase::Empty
+        } else if self.from.eq_ignore_ascii_case("default") {
+            ProfileBase::Default
+        } else {
+            ProfileBase::Profile(self.from.clone())
+        }
+    }
+}
+
+#[derive(Parser)]
+pub struct DeleteProfileArgs {
+    pub name: String,
+}
+
+#[derive(Parser)]
+pub struct RenameProfileArgs {
+    pub name: String,
+    pub new_name: String,
+}
+
+#[derive(Parser)]
+pub struct MoveProfileArgs {
+    pub name: String,
+    pub position: usize,
+}
+
+#[derive(Parser)]
+#[command(group = clap::ArgGroup::new("rule").required(true).multiple(false).args(["process", "gamemode", "clear"]))]
+pub struct ProfileRuleArgs {
+    pub name: String,
+    /// Match when this process is running
+    #[arg(long)]
+    pub process: Option<String>,
+    /// Only match when the process arguments contain this substring
+    #[arg(long, requires = "process")]
+    pub args: Option<String>,
+    /// Match when gamemode is active
+    #[arg(long)]
+    pub gamemode: bool,
+    /// Remove the profile rule
+    #[arg(long)]
+    pub clear: bool,
+}
+
+impl ProfileRuleArgs {
+    pub fn rule(&self) -> Option<ProfileRule> {
+        if let Some(process) = &self.process {
+            return Some(ProfileRule::Process(ProcessProfileRule {
+                name: process.as_str().into(),
+                args: self.args.clone(),
+            }));
+        }
+        if self.gamemode {
+            return Some(ProfileRule::Gamemode(None));
+        }
+        None
+    }
 }
 
 #[derive(Parser)]
@@ -562,6 +643,15 @@ mod tests {
         match parsed.subcommand {
             CliCommand::Lock(lock_args) => Ok(lock_args),
             _ => panic!("expected lock subcommand"),
+        }
+    }
+
+    fn parse_profile(args: &[&str]) -> Result<ProfileCommand, clap::Error> {
+        let parsed =
+            CliArgs::try_parse_from(["cli", "profile"].into_iter().chain(args.iter().copied()))?;
+        match parsed.subcommand {
+            CliCommand::Profile(profile_args) => Ok(profile_args.subcommand.unwrap()),
+            _ => panic!("expected profile subcommand"),
         }
     }
 
@@ -871,6 +961,94 @@ mod tests {
         }
         let empty_range = parse_curve(&["--offset", "100", "--start", "5", "--stop", "5"]).unwrap();
         assert!(empty_range.build_curve(&nvidia_table()).is_err());
+    }
+
+    #[test]
+    fn profile_command_parses() {
+        match parse_profile(&["create", "OC"]).unwrap() {
+            ProfileCommand::Create(args) => {
+                assert_eq!(args.name, "OC");
+                assert_eq!(args.base(), ProfileBase::Default);
+            }
+            _ => panic!("expected create"),
+        }
+        match parse_profile(&["create", "OC", "--from", "empty"]).unwrap() {
+            ProfileCommand::Create(args) => assert_eq!(args.base(), ProfileBase::Empty),
+            _ => panic!("expected create"),
+        }
+        match parse_profile(&["create", "OC", "--from", "existing"]).unwrap() {
+            ProfileCommand::Create(args) => {
+                assert_eq!(args.base(), ProfileBase::Profile("existing".to_owned()));
+            }
+            _ => panic!("expected create"),
+        }
+        match parse_profile(&["delete", "OC"]).unwrap() {
+            ProfileCommand::Delete(args) => assert_eq!(args.name, "OC"),
+            _ => panic!("expected delete"),
+        }
+        match parse_profile(&["rename", "OC", "New"]).unwrap() {
+            ProfileCommand::Rename(args) => {
+                assert_eq!(args.name, "OC");
+                assert_eq!(args.new_name, "New");
+            }
+            _ => panic!("expected rename"),
+        }
+        match parse_profile(&["move", "OC", "2"]).unwrap() {
+            ProfileCommand::Move(args) => {
+                assert_eq!(args.name, "OC");
+                assert_eq!(args.position, 2);
+            }
+            _ => panic!("expected move"),
+        }
+        for args in [vec!["create"], vec!["rename", "a"], vec!["move", "a", "x"]] {
+            assert!(parse_profile(&args).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn profile_rule_parses() {
+        match parse_profile(&["rule", "OC", "--process", "firefox"]).unwrap() {
+            ProfileCommand::Rule(args) => {
+                assert_eq!(
+                    args.rule(),
+                    Some(ProfileRule::Process(ProcessProfileRule {
+                        name: "firefox".into(),
+                        args: None
+                    }))
+                );
+            }
+            _ => panic!("expected rule"),
+        }
+        match parse_profile(&["rule", "OC", "--process", "python", "--args", "bench"]).unwrap() {
+            ProfileCommand::Rule(args) => {
+                assert_eq!(
+                    args.rule(),
+                    Some(ProfileRule::Process(ProcessProfileRule {
+                        name: "python".into(),
+                        args: Some("bench".to_owned())
+                    }))
+                );
+            }
+            _ => panic!("expected rule"),
+        }
+        match parse_profile(&["rule", "OC", "--gamemode"]).unwrap() {
+            ProfileCommand::Rule(args) => {
+                assert_eq!(args.rule(), Some(ProfileRule::Gamemode(None)));
+            }
+            _ => panic!("expected rule"),
+        }
+        match parse_profile(&["rule", "OC", "--clear"]).unwrap() {
+            ProfileCommand::Rule(args) => assert_eq!(args.rule(), None),
+            _ => panic!("expected rule"),
+        }
+        for args in [
+            vec!["rule", "OC"],
+            vec!["rule", "OC", "--args", "foo"],
+            vec!["rule", "OC", "--process", "a", "--gamemode"],
+            vec!["rule", "OC", "--process", "a", "--clear"],
+        ] {
+            assert!(parse_profile(&args).is_err(), "{args:?}");
+        }
     }
 
     #[test]
