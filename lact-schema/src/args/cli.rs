@@ -30,6 +30,8 @@ pub enum CliCommand {
     Info,
     /// Show GPU stats
     Stats(StatsArgs),
+    /// Run a command while logging GPU stats, killing it if the GPU stops responding
+    Bench(BenchArgs),
     /// Generate debug snapshot
     Snapshot,
     /// Set GPU settings (clocks, voltages, power limit, fan, performance level, clock offsets); with no options, shows current settings
@@ -52,6 +54,22 @@ pub struct StatsArgs {
     /// Refresh stats every SECS seconds
     #[arg(long, value_name = "SECS")]
     pub watch: Option<u64>,
+}
+
+#[derive(Parser, Clone)]
+pub struct BenchArgs {
+    /// Log GPU stats every SECS seconds
+    #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u64).range(1..))]
+    pub interval: u64,
+    /// Timeout in milliseconds for a single GPU liveness probe
+    #[arg(long, default_value_t = 2000, value_parser = clap::value_parser!(u64).range(1..))]
+    pub watchdog_timeout: u64,
+    /// Number of consecutive timed-out probes before the command is killed
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(1..))]
+    pub max_failures: u32,
+    /// Command to run; everything after `--` is passed to it
+    #[arg(last = true, required = true, value_name = "COMMAND")]
+    pub command: Vec<String>,
 }
 
 fn parse_pstate_offset(value: &str) -> Result<(u32, i32), String> {
@@ -393,6 +411,15 @@ mod tests {
     use super::*;
     use amdgpu_sysfs::gpu_handle::PowerLevelKind;
 
+    fn parse_bench(args: &[&str]) -> Result<BenchArgs, clap::Error> {
+        let parsed =
+            CliArgs::try_parse_from(["cli", "bench"].into_iter().chain(args.iter().copied()))?;
+        match parsed.subcommand {
+            CliCommand::Bench(bench_args) => Ok(bench_args),
+            _ => panic!("expected bench subcommand"),
+        }
+    }
+
     fn parse_stats(args: &[&str]) -> Result<StatsArgs, clap::Error> {
         let parsed =
             CliArgs::try_parse_from(["cli", "stats"].into_iter().chain(args.iter().copied()))?;
@@ -573,6 +600,51 @@ mod tests {
         );
         assert_eq!(config.nvidia_thermal_options.target_temperature, Some(79));
         assert_eq!(config.power_cap, Some(375.0));
+    }
+
+    #[test]
+    fn bench_parses_options_and_command() {
+        let defaults = parse_bench(&["--", "gpu_burn", "60"]).unwrap();
+        assert_eq!(defaults.interval, 5);
+        assert_eq!(defaults.watchdog_timeout, 2000);
+        assert_eq!(defaults.max_failures, 2);
+        assert_eq!(defaults.command, ["gpu_burn", "60"]);
+
+        let args = parse_bench(&[
+            "--interval",
+            "2",
+            "--watchdog-timeout",
+            "500",
+            "--max-failures",
+            "3",
+            "--",
+            "env",
+            "CUDA_VISIBLE_DEVICES=1",
+            "gpu_burn",
+            "--help",
+        ])
+        .unwrap();
+        assert_eq!(args.interval, 2);
+        assert_eq!(args.watchdog_timeout, 500);
+        assert_eq!(args.max_failures, 3);
+        assert_eq!(
+            args.command,
+            ["env", "CUDA_VISIBLE_DEVICES=1", "gpu_burn", "--help"]
+        );
+    }
+
+    #[test]
+    fn bench_rejects_invalid_arguments() {
+        for args in [
+            vec![],
+            vec!["gpu_burn", "60"],
+            vec!["--"],
+            vec!["--interval", "0", "--", "true"],
+            vec!["--watchdog-timeout", "0", "--", "true"],
+            vec!["--max-failures", "0", "--", "true"],
+        ] {
+            assert!(parse_bench(&args).is_err(), "{args:?}");
+        }
     }
 
     #[test]

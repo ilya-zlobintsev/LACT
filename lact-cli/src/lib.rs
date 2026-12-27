@@ -1,6 +1,7 @@
 #![warn(clippy::pedantic)]
 #![allow(clippy::missing_panics_doc)]
 
+mod bench;
 mod subcommands;
 
 use crate::subcommands::{
@@ -35,6 +36,7 @@ pub fn run(args: CliArgs) -> Result<()> {
             CliCommand::List => list_gpus(ctx).await,
             CliCommand::Info => info(ctx).await,
             CliCommand::Stats(stats_args) => stats(stats_args, ctx).await,
+            CliCommand::Bench(bench_args) => bench::bench(bench_args, ctx).await,
             CliCommand::Snapshot => snapshot(ctx).await,
             CliCommand::Set(set_args) => set(set_args, ctx).await,
             CliCommand::PowerLimit { cmd } => power_limit(ctx, cmd.as_ref()).await,

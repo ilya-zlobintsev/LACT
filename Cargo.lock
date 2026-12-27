@@ -1585,6 +1585,7 @@ dependencies = [
 name = "lact-cli"
 version = "0.10.3"
 dependencies = [
+ "amdgpu-sysfs",
  "anyhow",
  "lact-client",
  "lact-schema",

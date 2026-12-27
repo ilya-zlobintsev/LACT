@@ -292,6 +292,10 @@ There is also a cli available.
   `lact cli set` without options prints the current settings. See `lact cli set --help`
   for the available options.
 
+- Running something while logging GPU stats, killing it if the GPU stops responding:
+
+  `lact cli bench [OPTIONS] -- <COMMAND...>`
+
 - Profiles
   `lact cli profile [COMMAND]`
 
