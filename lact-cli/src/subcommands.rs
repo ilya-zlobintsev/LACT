@@ -167,7 +167,7 @@ pub async fn set(args: &SetArgs, ctx: CliContext<'_>) -> Result<()> {
         return Ok(());
     }
 
-    args.apply(&mut config);
+    args.apply(&mut config)?;
     ctx.client
         .set_gpu_config(&id, config.clone())
         .await
@@ -245,6 +245,73 @@ fn print_settings(id: &str, config: &GpuConfig) {
         "Memory clock offsets: {}",
         fmt_offsets(&clocks.mem_clock_offsets)
     );
+    println!(
+        "Voltage offset: {}",
+        fmt_setting(clocks.voltage_offset, "mV")
+    );
+    for (label, points) in [
+        ("GPU V/F curve", clocks.gpu_vf_curve.len()),
+        ("Memory V/F curve", clocks.mem_vf_curve.len()),
+        ("NVIDIA V/F curve", clocks.nvidia_gpu_vf_curve.len()),
+    ] {
+        if points > 0 {
+            println!("{label}: {points} points");
+        }
+    }
+
+    let pmfw = &config.pmfw_options;
+    for (label, value) in [
+        (
+            "PMFW acoustic limit",
+            pmfw.acoustic_limit.map(|v| format!("{v} RPM")),
+        ),
+        (
+            "PMFW acoustic target",
+            pmfw.acoustic_target.map(|v| format!("{v} RPM")),
+        ),
+        ("PMFW minimum PWM", pmfw.minimum_pwm.map(|v| v.to_string())),
+        (
+            "PMFW target temperature",
+            pmfw.target_temperature.map(|v| format!("{v} °C")),
+        ),
+        ("Zero RPM", pmfw.zero_rpm.map(|v| v.to_string())),
+        (
+            "Zero RPM threshold",
+            pmfw.zero_rpm_threshold.map(|v| format!("{v} °C")),
+        ),
+    ] {
+        if let Some(value) = value {
+            println!("{label}: {value}");
+        }
+    }
+
+    if let Some(index) = config.power_profile_mode_index {
+        println!("Power profile mode: {index}");
+    }
+    if !config.custom_power_profile_mode_hueristics.is_empty() {
+        println!(
+            "Power profile heuristics: {} components",
+            config.custom_power_profile_mode_hueristics.len()
+        );
+    }
+    if !config.power_states.is_empty() {
+        let states = config
+            .power_states
+            .iter()
+            .map(|(kind, indexes)| {
+                format!(
+                    "{kind:?}: [{}]",
+                    indexes
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!("Power states: {states}");
+    }
 
     let fan = match config.fan_control_settings.as_ref() {
         _ if !config.fan_control_enabled => "auto".to_owned(),
@@ -254,6 +321,25 @@ fn print_settings(id: &str, config: &GpuConfig) {
         _ => "curve".to_owned(),
     };
     println!("Fan control: {fan}");
+
+    if let Some(settings) = &config.fan_control_settings
+        && config.fan_control_enabled
+    {
+        if settings.mode == FanControlMode::Curve {
+            println!("Fan curve: {} points", settings.curve.0.len());
+        }
+        println!("Fan temperature key: {}", settings.temperature_key);
+        println!("Fan interval: {} ms", settings.interval_ms);
+        if let Some(delay) = settings.spindown_delay_ms {
+            println!("Fan spindown delay: {delay} ms");
+        }
+        if let Some(threshold) = settings.change_threshold {
+            println!("Fan change threshold: {threshold}");
+        }
+        if let Some(threshold) = settings.auto_threshold {
+            println!("Fan auto threshold: {threshold}");
+        }
+    }
 }
 
 fn fmt_setting<T: Display>(value: Option<T>, unit: &str) -> String {

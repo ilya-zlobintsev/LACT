@@ -1,10 +1,16 @@
 use crate::{
     FanControlMode,
-    config::{ClocksConfiguration, GpuConfig},
+    config::{ClocksConfiguration, FanCurve, GpuConfig},
 };
 use amdgpu_sysfs::gpu_handle::PerformanceLevel;
+use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
 use nvml_wrapper::enums::device::PowerMizerMode;
+use serde::de::DeserializeOwned;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Parser)]
 #[command(author, version, about)]
@@ -27,7 +33,7 @@ pub enum CliCommand {
     /// Generate debug snapshot
     Snapshot,
     /// Set GPU settings (clocks, voltages, power limit, fan, performance level, clock offsets); with no options, shows current settings
-    Set(SetArgs),
+    Set(Box<SetArgs>),
     /// Manage GPU power limit
     PowerLimit {
         #[command(subcommand)]
@@ -85,7 +91,7 @@ pub struct SetArgs {
     #[arg(long)]
     pub min_voltage: Option<i32>,
     /// Static fan speed in percent, enables LACT fan control
-    #[arg(long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(1..=100), conflicts_with = "auto_fan")]
+    #[arg(long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(1..=100), conflicts_with_all = ["auto_fan", "fan_curve"])]
     pub fan_speed: Option<u8>,
     /// Disable LACT fan control and hand the fan back to the GPU
     #[arg(long)]
@@ -108,6 +114,63 @@ pub struct SetArgs {
     /// NVIDIA voltage boost in percent
     #[arg(long, value_parser = clap::value_parser!(i32).range(0..=100))]
     pub voltage_boost: Option<i32>,
+    /// Core voltage offset in mV (AMD)
+    #[arg(long, allow_hyphen_values = true)]
+    pub voltage_offset: Option<i32>,
+    /// AMD PMFW acoustic limit in RPM
+    #[arg(long)]
+    pub pmfw_acoustic_limit: Option<u32>,
+    /// AMD PMFW acoustic target in RPM
+    #[arg(long)]
+    pub pmfw_acoustic_target: Option<u32>,
+    /// AMD PMFW minimum fan PWM
+    #[arg(long)]
+    pub pmfw_min_pwm: Option<u32>,
+    /// AMD PMFW target temperature in degrees Celsius
+    #[arg(long)]
+    pub pmfw_target_temperature: Option<u32>,
+    /// AMD zero RPM fan mode
+    #[arg(long, value_name = "BOOL")]
+    pub zero_rpm: Option<bool>,
+    /// AMD zero RPM stop temperature in degrees Celsius
+    #[arg(long)]
+    pub zero_rpm_threshold: Option<u32>,
+    /// AMD power profile mode index
+    #[arg(long)]
+    pub power_profile_mode: Option<u16>,
+    /// Power profile mode heuristics from a JSON file (array of arrays of integers, null for a disabled heuristic)
+    #[arg(long, value_name = "FILE")]
+    pub power_profile_heuristics: Option<PathBuf>,
+    /// Enabled power states per level kind from a JSON file, e.g. `{"core_clock":[0,1]}`
+    #[arg(long, value_name = "FILE")]
+    pub power_states: Option<PathBuf>,
+    /// Fan curve from a JSON file mapping temperature to speed fraction, e.g. {"40":0.3,"80":1.0}
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["fan_speed", "auto_fan"])]
+    pub fan_curve: Option<PathBuf>,
+    /// Temperature sensor used by the fan curve
+    #[arg(long)]
+    pub fan_temperature_key: Option<String>,
+    /// Fan control update interval in ms
+    #[arg(long)]
+    pub fan_interval: Option<u64>,
+    /// Fan spindown delay in ms
+    #[arg(long)]
+    pub fan_spindown_delay: Option<u64>,
+    /// Fan curve change threshold
+    #[arg(long)]
+    pub fan_change_threshold: Option<u64>,
+    /// Fan curve auto threshold
+    #[arg(long)]
+    pub fan_auto_threshold: Option<u64>,
+    /// AMD GPU V/F curve from a JSON file mapping point index to {voltage, clockspeed}
+    #[arg(long, value_name = "FILE")]
+    pub gpu_vf_curve: Option<PathBuf>,
+    /// AMD memory V/F curve from a JSON file mapping point index to {voltage, clockspeed}
+    #[arg(long, value_name = "FILE")]
+    pub mem_vf_curve: Option<PathBuf>,
+    /// NVIDIA V/F curve from a JSON file mapping point index to `{"clockspeed_offset":0,"voltage":800}`
+    #[arg(long, value_name = "FILE")]
+    pub nvidia_vf_curve: Option<PathBuf>,
     /// Clear clock, voltage and power limit settings before applying other options
     #[arg(long)]
     pub reset: bool,
@@ -124,7 +187,10 @@ impl SetArgs {
         } == Self::default()
     }
 
-    pub fn apply(&self, config: &mut GpuConfig) {
+    /// # Errors
+    ///
+    /// Returns an error if a curve or state file cannot be read or parsed.
+    pub fn apply(&self, config: &mut GpuConfig) -> anyhow::Result<()> {
         if self.reset {
             config.clocks_configuration = ClocksConfiguration::default();
             config.power_cap = None;
@@ -139,6 +205,7 @@ impl SetArgs {
         clocks.min_memory_clock = self.min_mem_clock.or(clocks.min_memory_clock);
         clocks.max_voltage = self.max_voltage.or(clocks.max_voltage);
         clocks.min_voltage = self.min_voltage.or(clocks.min_voltage);
+        clocks.voltage_offset = self.voltage_offset.or(clocks.voltage_offset);
         clocks.voltage_boost = self.voltage_boost.or(clocks.voltage_boost);
         clocks
             .gpu_clock_offsets
@@ -146,12 +213,43 @@ impl SetArgs {
         clocks
             .mem_clock_offsets
             .extend(self.mem_offsets.iter().copied());
+        if let Some(path) = &self.gpu_vf_curve {
+            clocks.gpu_vf_curve = read_json_file(path)?;
+        }
+        if let Some(path) = &self.mem_vf_curve {
+            clocks.mem_vf_curve = read_json_file(path)?;
+        }
+        if let Some(path) = &self.nvidia_vf_curve {
+            clocks.nvidia_gpu_vf_curve = read_json_file(path)?;
+        }
 
         if let Some(speed) = self.fan_speed {
             config.fan_control_enabled = true;
             let settings = config.fan_control_settings.get_or_insert_default();
             settings.mode = FanControlMode::Static;
             settings.static_speed = f32::from(speed) / 100.0;
+        }
+
+        if let Some(path) = &self.fan_curve {
+            config.fan_control_enabled = true;
+            let settings = config.fan_control_settings.get_or_insert_default();
+            settings.mode = FanControlMode::Curve;
+            settings.curve = FanCurve(read_json_file(path)?);
+        }
+
+        if let Some(key) = &self.fan_temperature_key {
+            config
+                .fan_control_settings
+                .get_or_insert_default()
+                .temperature_key
+                .clone_from(key);
+        }
+
+        if let Some(settings) = &mut config.fan_control_settings {
+            settings.interval_ms = self.fan_interval.unwrap_or(settings.interval_ms);
+            settings.spindown_delay_ms = self.fan_spindown_delay.or(settings.spindown_delay_ms);
+            settings.change_threshold = self.fan_change_threshold.or(settings.change_threshold);
+            settings.auto_threshold = self.fan_auto_threshold.or(settings.auto_threshold);
         }
 
         if self.auto_fan {
@@ -169,7 +267,32 @@ impl SetArgs {
         if let Some(temperature) = self.target_temperature {
             config.nvidia_thermal_options.target_temperature = Some(temperature);
         }
+
+        let pmfw = &mut config.pmfw_options;
+        pmfw.acoustic_limit = self.pmfw_acoustic_limit.or(pmfw.acoustic_limit);
+        pmfw.acoustic_target = self.pmfw_acoustic_target.or(pmfw.acoustic_target);
+        pmfw.minimum_pwm = self.pmfw_min_pwm.or(pmfw.minimum_pwm);
+        pmfw.target_temperature = self.pmfw_target_temperature.or(pmfw.target_temperature);
+        pmfw.zero_rpm = self.zero_rpm.or(pmfw.zero_rpm);
+        pmfw.zero_rpm_threshold = self.zero_rpm_threshold.or(pmfw.zero_rpm_threshold);
+
+        config.power_profile_mode_index =
+            self.power_profile_mode.or(config.power_profile_mode_index);
+        if let Some(path) = &self.power_profile_heuristics {
+            config.custom_power_profile_mode_hueristics = read_json_file(path)?;
+        }
+        if let Some(path) = &self.power_states {
+            config.power_states = read_json_file(path)?;
+        }
+
+        Ok(())
     }
+}
+
+fn read_json_file<T: DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
+    let contents =
+        fs::read_to_string(path).with_context(|| format!("Could not read {}", path.display()))?;
+    serde_json::from_str(&contents).with_context(|| format!("Could not parse {}", path.display()))
 }
 
 #[derive(Clone, Copy, PartialEq, ValueEnum)]
@@ -268,6 +391,7 @@ pub enum ProfileAutoSwitchCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use amdgpu_sysfs::gpu_handle::PowerLevelKind;
 
     fn parse_stats(args: &[&str]) -> Result<StatsArgs, clap::Error> {
         let parsed =
@@ -282,7 +406,7 @@ mod tests {
         let parsed =
             CliArgs::try_parse_from(["cli", "set"].into_iter().chain(args.iter().copied()))?;
         match parsed.subcommand {
-            CliCommand::Set(set_args) => Ok(set_args),
+            CliCommand::Set(set_args) => Ok(*set_args),
             _ => panic!("expected set subcommand"),
         }
     }
@@ -320,6 +444,32 @@ mod tests {
             "83",
             "--voltage-boost",
             "25",
+            "--voltage-offset",
+            "-50",
+            "--pmfw-acoustic-limit",
+            "3000",
+            "--pmfw-acoustic-target",
+            "1100",
+            "--pmfw-min-pwm",
+            "30",
+            "--pmfw-target-temperature",
+            "82",
+            "--zero-rpm",
+            "true",
+            "--zero-rpm-threshold",
+            "55",
+            "--power-profile-mode",
+            "5",
+            "--fan-temperature-key",
+            "junction",
+            "--fan-interval",
+            "1000",
+            "--fan-spindown-delay",
+            "2000",
+            "--fan-change-threshold",
+            "3",
+            "--fan-auto-threshold",
+            "4",
             "--reset",
         ])
         .unwrap();
@@ -344,6 +494,19 @@ mod tests {
         ));
         assert_eq!(args.target_temperature, Some(83));
         assert_eq!(args.voltage_boost, Some(25));
+        assert_eq!(args.voltage_offset, Some(-50));
+        assert_eq!(args.pmfw_acoustic_limit, Some(3000));
+        assert_eq!(args.pmfw_acoustic_target, Some(1100));
+        assert_eq!(args.pmfw_min_pwm, Some(30));
+        assert_eq!(args.pmfw_target_temperature, Some(82));
+        assert_eq!(args.zero_rpm, Some(true));
+        assert_eq!(args.zero_rpm_threshold, Some(55));
+        assert_eq!(args.power_profile_mode, Some(5));
+        assert_eq!(args.fan_temperature_key.as_deref(), Some("junction"));
+        assert_eq!(args.fan_interval, Some(1000));
+        assert_eq!(args.fan_spindown_delay, Some(2000));
+        assert_eq!(args.fan_change_threshold, Some(3));
+        assert_eq!(args.fan_auto_threshold, Some(4));
         assert!(args.reset);
         assert!(!args.is_empty());
     }
@@ -362,7 +525,7 @@ mod tests {
     fn set_applies_only_given_options() {
         let args = parse(&["--max-core-clock", "2000", "--fan-speed", "30"]).unwrap();
         let mut config = base_config();
-        args.apply(&mut config);
+        args.apply(&mut config).unwrap();
 
         assert_eq!(config.power_cap, Some(375.0));
         assert_eq!(config.clocks_configuration.max_core_clock, Some(2000));
@@ -397,7 +560,7 @@ mod tests {
         .unwrap();
         let mut config = base_config();
         config.clocks_configuration.gpu_clock_offsets.insert(1, 25);
-        args.apply(&mut config);
+        args.apply(&mut config).unwrap();
 
         let clocks = &config.clocks_configuration;
         assert_eq!(clocks.gpu_clock_offsets.get(&0), Some(&150));
@@ -429,7 +592,7 @@ mod tests {
     fn set_reset_clears_overclock_settings_only() {
         let args = parse(&["--reset", "--power-cap", "250"]).unwrap();
         let mut config = base_config();
-        args.apply(&mut config);
+        args.apply(&mut config).unwrap();
 
         assert_eq!(config.power_cap, Some(250.0));
         assert_eq!(config.clocks_configuration, ClocksConfiguration::default());
@@ -440,12 +603,157 @@ mod tests {
     #[test]
     fn set_auto_fan_disables_fan_control() {
         let mut config = base_config();
-        parse(&["--fan-speed", "60"]).unwrap().apply(&mut config);
+        parse(&["--fan-speed", "60"])
+            .unwrap()
+            .apply(&mut config)
+            .unwrap();
         assert!(config.fan_control_enabled);
 
-        parse(&["--auto-fan"]).unwrap().apply(&mut config);
+        parse(&["--auto-fan"]).unwrap().apply(&mut config).unwrap();
         assert!(!config.fan_control_enabled);
         assert!((config.fan_control_settings.unwrap().static_speed - 0.6).abs() <= f32::EPSILON);
+    }
+
+    fn temp_json(name: &str, contents: &str) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("lact-set-test-{}-{name}.json", std::process::id()));
+        fs::write(&path, contents).unwrap();
+        path
+    }
+
+    #[test]
+    fn set_applies_curve_and_structure_files() {
+        let fan_curve = temp_json("fan-curve", r#"{"40":0.3,"80":1.0}"#);
+        let power_states = temp_json(
+            "power-states",
+            r#"{"core_clock":[0,1,2],"memory_clock":[0,1]}"#,
+        );
+        let nvidia_vf = temp_json(
+            "nvidia-vf",
+            r#"{"0":{"clockspeed_offset":100,"voltage":800}}"#,
+        );
+        let gpu_vf = temp_json("gpu-vf", r#"{"0":{"voltage":700,"clockspeed":800}}"#);
+        let mem_vf = temp_json("mem-vf", r#"{"5":{"clockspeed":950}}"#);
+        let heuristics = temp_json("heuristics", "[[0,1],[2,null]]");
+
+        let args = parse(&[
+            "--voltage-offset",
+            "-50",
+            "--pmfw-acoustic-limit",
+            "3000",
+            "--pmfw-acoustic-target",
+            "1100",
+            "--pmfw-min-pwm",
+            "30",
+            "--pmfw-target-temperature",
+            "82",
+            "--zero-rpm",
+            "true",
+            "--zero-rpm-threshold",
+            "55",
+            "--power-profile-mode",
+            "5",
+            "--fan-curve",
+            fan_curve.to_str().unwrap(),
+            "--fan-temperature-key",
+            "junction",
+            "--fan-interval",
+            "1000",
+            "--fan-spindown-delay",
+            "2000",
+            "--fan-change-threshold",
+            "3",
+            "--fan-auto-threshold",
+            "4",
+            "--gpu-vf-curve",
+            gpu_vf.to_str().unwrap(),
+            "--mem-vf-curve",
+            mem_vf.to_str().unwrap(),
+            "--nvidia-vf-curve",
+            nvidia_vf.to_str().unwrap(),
+            "--power-states",
+            power_states.to_str().unwrap(),
+            "--power-profile-heuristics",
+            heuristics.to_str().unwrap(),
+        ])
+        .unwrap();
+
+        let mut config = base_config();
+        args.apply(&mut config).unwrap();
+
+        let clocks = &config.clocks_configuration;
+        assert_eq!(clocks.voltage_offset, Some(-50));
+        assert_eq!(clocks.gpu_vf_curve.len(), 1);
+        assert_eq!(clocks.gpu_vf_curve[&0].voltage, Some(700));
+        assert_eq!(clocks.gpu_vf_curve[&0].clockspeed, Some(800));
+        assert_eq!(clocks.mem_vf_curve[&5].voltage, None);
+        assert_eq!(clocks.mem_vf_curve[&5].clockspeed, Some(950));
+        assert_eq!(clocks.nvidia_gpu_vf_curve[&0].clockspeed_offset, 100);
+        assert_eq!(clocks.nvidia_gpu_vf_curve[&0].voltage, Some(800));
+
+        let pmfw = &config.pmfw_options;
+        assert_eq!(pmfw.acoustic_limit, Some(3000));
+        assert_eq!(pmfw.acoustic_target, Some(1100));
+        assert_eq!(pmfw.minimum_pwm, Some(30));
+        assert_eq!(pmfw.target_temperature, Some(82));
+        assert_eq!(pmfw.zero_rpm, Some(true));
+        assert_eq!(pmfw.zero_rpm_threshold, Some(55));
+
+        assert_eq!(config.power_profile_mode_index, Some(5));
+        assert_eq!(
+            config.custom_power_profile_mode_hueristics,
+            vec![vec![Some(0), Some(1)], vec![Some(2), None]]
+        );
+        assert_eq!(
+            config.power_states.keys().collect::<Vec<_>>(),
+            vec![&PowerLevelKind::CoreClock, &PowerLevelKind::MemoryClock]
+        );
+        assert_eq!(
+            config.power_states[&PowerLevelKind::CoreClock],
+            vec![0, 1, 2]
+        );
+        assert_eq!(
+            config.power_states[&PowerLevelKind::MemoryClock],
+            vec![0, 1]
+        );
+
+        assert!(config.fan_control_enabled);
+        let fan = config.fan_control_settings.unwrap();
+        assert_eq!(fan.mode, FanControlMode::Curve);
+        assert_eq!(fan.curve.0.get(&40), Some(&0.3));
+        assert_eq!(fan.curve.0.get(&80), Some(&1.0));
+        assert_eq!(fan.temperature_key, "junction");
+        assert_eq!(fan.interval_ms, 1000);
+        assert_eq!(fan.spindown_delay_ms, Some(2000));
+        assert_eq!(fan.change_threshold, Some(3));
+        assert_eq!(fan.auto_threshold, Some(4));
+
+        for path in [
+            fan_curve,
+            power_states,
+            nvidia_vf,
+            gpu_vf,
+            mem_vf,
+            heuristics,
+        ] {
+            fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[test]
+    fn set_fails_on_invalid_curve_files() {
+        let invalid = temp_json("invalid", "{not json");
+        for args in [
+            vec!["--fan-curve", "/nonexistent-lact-curve.json"],
+            vec!["--power-states", invalid.to_str().unwrap()],
+        ] {
+            let mut config = base_config();
+            assert!(
+                parse(&args).unwrap().apply(&mut config).is_err(),
+                "{args:?}"
+            );
+        }
+        fs::remove_file(invalid).unwrap();
     }
 
     #[test]
@@ -475,6 +783,10 @@ mod tests {
             vec!["--power-mizer", "turbo"],
             vec!["--voltage-boost", "101"],
             vec!["--target-temperature", "-5"],
+            vec!["--zero-rpm", "maybe"],
+            vec!["--power-profile-mode", "70000"],
+            vec!["--fan-speed", "60", "--fan-curve", "curve.json"],
+            vec!["--auto-fan", "--fan-curve", "curve.json"],
         ] {
             assert!(parse(&args).is_err(), "{args:?}");
         }
