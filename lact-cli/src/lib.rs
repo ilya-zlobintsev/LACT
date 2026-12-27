@@ -6,8 +6,8 @@ mod subcommands;
 
 use crate::subcommands::{
     create_profile, current_auto_switch, current_profile, curve, delete_profile, detach, info,
-    list_gpus, list_profiles, lock, move_profile, power_limit, reattach, rename_profile, set,
-    set_auto_switch, set_profile, set_profile_rule, snapshot, stats,
+    list_gpus, list_profiles, lock, power_limit, reattach, set, set_auto_switch, set_profile,
+    set_profile_rule, snapshot, stats,
 };
 use anyhow::{Context, Result, bail};
 use lact_client::DaemonClient;
@@ -56,12 +56,6 @@ pub fn run(args: CliArgs) -> Result<()> {
                     }
                     ProfileCommand::Delete(delete_profile_args) => {
                         delete_profile(delete_profile_args, ctx).await
-                    }
-                    ProfileCommand::Rename(rename_profile_args) => {
-                        rename_profile(rename_profile_args, ctx).await
-                    }
-                    ProfileCommand::Move(move_profile_args) => {
-                        move_profile(move_profile_args, ctx).await
                     }
                     ProfileCommand::Rule(profile_rule_args) => {
                         set_profile_rule(profile_rule_args, ctx).await

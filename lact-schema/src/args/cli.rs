@@ -512,10 +512,6 @@ pub enum ProfileCommand {
     Create(CreateProfileArgs),
     /// Delete a profile
     Delete(DeleteProfileArgs),
-    /// Rename a profile
-    Rename(RenameProfileArgs),
-    /// Move a profile to another position in the list
-    Move(MoveProfileArgs),
     /// Set or clear the auto-switch rule of a profile
     Rule(ProfileRuleArgs),
     /// Manage profile auto switching
@@ -550,18 +546,6 @@ impl CreateProfileArgs {
 #[derive(Parser)]
 pub struct DeleteProfileArgs {
     pub name: String,
-}
-
-#[derive(Parser)]
-pub struct RenameProfileArgs {
-    pub name: String,
-    pub new_name: String,
-}
-
-#[derive(Parser)]
-pub struct MoveProfileArgs {
-    pub name: String,
-    pub position: usize,
 }
 
 #[derive(Parser)]
@@ -986,21 +970,11 @@ mod tests {
             ProfileCommand::Delete(args) => assert_eq!(args.name, "OC"),
             _ => panic!("expected delete"),
         }
-        match parse_profile(&["rename", "OC", "New"]).unwrap() {
-            ProfileCommand::Rename(args) => {
-                assert_eq!(args.name, "OC");
-                assert_eq!(args.new_name, "New");
-            }
-            _ => panic!("expected rename"),
-        }
-        match parse_profile(&["move", "OC", "2"]).unwrap() {
-            ProfileCommand::Move(args) => {
-                assert_eq!(args.name, "OC");
-                assert_eq!(args.position, 2);
-            }
-            _ => panic!("expected move"),
-        }
-        for args in [vec!["create"], vec!["rename", "a"], vec!["move", "a", "x"]] {
+        for args in [
+            vec!["create"],
+            vec!["rename", "a", "b"],
+            vec!["move", "a", "1"],
+        ] {
             assert!(parse_profile(&args).is_err(), "{args:?}");
         }
     }

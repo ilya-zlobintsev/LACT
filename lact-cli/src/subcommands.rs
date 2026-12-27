@@ -3,9 +3,8 @@ use anyhow::{Context, Result};
 use lact_schema::{
     ClocksTable, DeviceStats, FanControlMode, NvidiaClocksTable,
     args::cli::{
-        CreateProfileArgs, CurveArgs, DeleteProfileArgs, LockArgs, LockLimit, MoveProfileArgs,
-        PowerLimitCmd, ProfileArgs, ProfileAutoSwitchArgs, ProfileRuleArgs, RenameProfileArgs,
-        SetArgs, SetProfileArgs, StatsArgs,
+        CreateProfileArgs, CurveArgs, DeleteProfileArgs, LockArgs, LockLimit, PowerLimitCmd,
+        ProfileArgs, ProfileAutoSwitchArgs, ProfileRuleArgs, SetArgs, SetProfileArgs, StatsArgs,
     },
     config::GpuConfig,
     request::ConfirmCommand,
@@ -514,21 +513,6 @@ pub async fn create_profile(args: &CreateProfileArgs, ctx: CliContext<'_>) -> Re
 
 pub async fn delete_profile(args: &DeleteProfileArgs, ctx: CliContext<'_>) -> Result<()> {
     ctx.client.delete_profile(args.name.clone()).await?;
-    Ok(())
-}
-
-pub async fn rename_profile(args: &RenameProfileArgs, ctx: CliContext<'_>) -> Result<()> {
-    ctx.client
-        .rename_profile(args.name.clone(), args.new_name.clone())
-        .await?;
-    println!("{}", args.new_name);
-    Ok(())
-}
-
-pub async fn move_profile(args: &MoveProfileArgs, ctx: CliContext<'_>) -> Result<()> {
-    ctx.client
-        .move_profile(args.name.clone(), args.position)
-        .await?;
     Ok(())
 }
 
