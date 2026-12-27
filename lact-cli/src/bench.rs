@@ -61,6 +61,7 @@ pub async fn bench(args: &BenchArgs, ctx: CliContext<'_>) -> Result<()> {
         Outcome::Exited(status) => status,
         Outcome::Hung => {
             child.kill().await.context("Could not kill command")?;
+            let _ = child.wait().await;
             print_summary(&id, &Summary::from_samples(&samples), started.elapsed());
             bail!("GPU {id} stopped responding; command killed");
         }
@@ -131,7 +132,7 @@ fn format_sample(stats: &DeviceStats, elapsed: Duration) -> String {
     out
 }
 
-fn throttle_kinds(stats: &DeviceStats) -> Vec<String> {
+pub(super) fn throttle_kinds(stats: &DeviceStats) -> Vec<String> {
     stats
         .throttle_info
         .as_ref()

@@ -179,7 +179,7 @@ pub struct LockArgs {
 #[derive(Parser)]
 pub struct StatsArgs {
     /// Refresh stats every SECS seconds
-    #[arg(long, value_name = "SECS")]
+    #[arg(long, value_name = "SECS", value_parser = clap::value_parser!(u64).range(1..))]
     pub watch: Option<u64>,
 }
 
@@ -603,58 +603,56 @@ mod tests {
     use crate::{NvidiaClockOffset, NvidiaVfPoint};
     use amdgpu_sysfs::gpu_handle::PowerLevelKind;
 
-    fn parse_bench(args: &[&str]) -> Result<BenchArgs, clap::Error> {
+    fn parse_sub<T>(
+        command: &str,
+        args: &[&str],
+        extract: impl FnOnce(CliCommand) -> Option<T>,
+    ) -> Result<T, clap::Error> {
         let parsed =
-            CliArgs::try_parse_from(["cli", "bench"].into_iter().chain(args.iter().copied()))?;
-        match parsed.subcommand {
-            CliCommand::Bench(bench_args) => Ok(bench_args),
-            _ => panic!("expected bench subcommand"),
-        }
-    }
-
-    fn parse_curve(args: &[&str]) -> Result<CurveArgs, clap::Error> {
-        let parsed =
-            CliArgs::try_parse_from(["cli", "curve"].into_iter().chain(args.iter().copied()))?;
-        match parsed.subcommand {
-            CliCommand::Curve(curve_args) => Ok(curve_args),
-            _ => panic!("expected curve subcommand"),
-        }
-    }
-
-    fn parse_lock(args: &[&str]) -> Result<LockArgs, clap::Error> {
-        let parsed =
-            CliArgs::try_parse_from(["cli", "lock"].into_iter().chain(args.iter().copied()))?;
-        match parsed.subcommand {
-            CliCommand::Lock(lock_args) => Ok(lock_args),
-            _ => panic!("expected lock subcommand"),
-        }
-    }
-
-    fn parse_profile(args: &[&str]) -> Result<ProfileCommand, clap::Error> {
-        let parsed =
-            CliArgs::try_parse_from(["cli", "profile"].into_iter().chain(args.iter().copied()))?;
-        match parsed.subcommand {
-            CliCommand::Profile(profile_args) => Ok(profile_args.subcommand.unwrap()),
-            _ => panic!("expected profile subcommand"),
-        }
-    }
-
-    fn parse_stats(args: &[&str]) -> Result<StatsArgs, clap::Error> {
-        let parsed =
-            CliArgs::try_parse_from(["cli", "stats"].into_iter().chain(args.iter().copied()))?;
-        match parsed.subcommand {
-            CliCommand::Stats(stats_args) => Ok(stats_args),
-            _ => panic!("expected stats subcommand"),
-        }
+            CliArgs::try_parse_from(["cli", command].into_iter().chain(args.iter().copied()))?;
+        Ok(extract(parsed.subcommand).expect("unexpected subcommand"))
     }
 
     fn parse(args: &[&str]) -> Result<SetArgs, clap::Error> {
-        let parsed =
-            CliArgs::try_parse_from(["cli", "set"].into_iter().chain(args.iter().copied()))?;
-        match parsed.subcommand {
-            CliCommand::Set(set_args) => Ok(*set_args),
-            _ => panic!("expected set subcommand"),
-        }
+        parse_sub("set", args, |cmd| match cmd {
+            CliCommand::Set(args) => Some(*args),
+            _ => None,
+        })
+    }
+
+    fn parse_stats(args: &[&str]) -> Result<StatsArgs, clap::Error> {
+        parse_sub("stats", args, |cmd| match cmd {
+            CliCommand::Stats(args) => Some(args),
+            _ => None,
+        })
+    }
+
+    fn parse_bench(args: &[&str]) -> Result<BenchArgs, clap::Error> {
+        parse_sub("bench", args, |cmd| match cmd {
+            CliCommand::Bench(args) => Some(args),
+            _ => None,
+        })
+    }
+
+    fn parse_curve(args: &[&str]) -> Result<CurveArgs, clap::Error> {
+        parse_sub("curve", args, |cmd| match cmd {
+            CliCommand::Curve(args) => Some(args),
+            _ => None,
+        })
+    }
+
+    fn parse_lock(args: &[&str]) -> Result<LockArgs, clap::Error> {
+        parse_sub("lock", args, |cmd| match cmd {
+            CliCommand::Lock(args) => Some(args),
+            _ => None,
+        })
+    }
+
+    fn parse_profile(args: &[&str]) -> Result<ProfileCommand, clap::Error> {
+        parse_sub("profile", args, |cmd| match cmd {
+            CliCommand::Profile(args) => args.subcommand,
+            _ => None,
+        })
     }
 
     #[test]
@@ -1036,15 +1034,12 @@ mod tests {
 
     #[test]
     fn stats_watch_parses() {
-        for (args, expected) in [
-            (vec![], None),
-            (vec!["--watch", "2"], Some(2)),
-            (vec!["--watch", "0"], Some(0)),
-        ] {
+        for (args, expected) in [(vec![], None), (vec!["--watch", "2"], Some(2))] {
             assert_eq!(parse_stats(&args).unwrap().watch, expected, "{args:?}");
         }
-        assert!(parse_stats(&["--watch"]).is_err());
-        assert!(parse_stats(&["--watch", "-1"]).is_err());
+        for args in [vec!["--watch"], vec!["--watch", "-1"], vec!["--watch", "0"]] {
+            assert!(parse_stats(&args).is_err(), "{args:?}");
+        }
     }
 
     #[test]

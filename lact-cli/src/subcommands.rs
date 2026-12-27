@@ -10,7 +10,7 @@ use lact_schema::{
     request::ConfirmCommand,
 };
 use std::{
-    fmt::{Debug, Display, Write},
+    fmt::{Debug, Display},
     time::Duration,
 };
 
@@ -105,14 +105,15 @@ fn print_curve(table: &NvidiaClocksTable) {
 
 pub async fn lock(args: &LockArgs, ctx: CliContext<'_>) -> Result<()> {
     let id = ctx.current_gpu_id().await?;
-    let entries = ctx.client.list_devices().await?;
-    let index = entries
-        .iter()
-        .position(|entry| entry.id == id)
-        .context("GPU not found in the device list")?;
+    // The id ends in the PCI address; nvidia-smi accepts that directly and
+    // unlike an index it cannot disagree with LACT's device ordering.
+    let pci = id
+        .rsplit('-')
+        .next()
+        .context("Could not determine the PCI address of the GPU")?;
 
     let mut command = tokio::process::Command::new("nvidia-smi");
-    command.args(["-i", &index.to_string()]);
+    command.args(["-i", pci]);
     match args.limit {
         LockLimit::Off => command.arg("-rgc"),
         LockLimit::Mhz(limit) => command.args(["-lgc", &format!("{limit},{limit}")]),
@@ -181,24 +182,14 @@ fn print_stats(id: &str, stats: &DeviceStats) {
         );
     }
 
-    if let Some(throttle_info) = &stats.throttle_info {
-        let type_text: Vec<String> = throttle_info
-            .iter()
-            .map(|(throttle_type, details)| {
-                let mut out = throttle_type.clone();
-                if !details.is_empty() {
-                    let _ = write!(out, "({})", details.join(", "));
-                }
-                out
-            })
-            .collect();
-
+    if stats.throttle_info.is_some() {
+        let throttles = crate::bench::throttle_kinds(stats);
         println!(
             "Throttling: {}",
-            if type_text.is_empty() {
+            if throttles.is_empty() {
                 "No".to_owned()
             } else {
-                type_text.join(", ")
+                throttles.join(", ")
             }
         );
     }
@@ -280,61 +271,73 @@ fn print_settings(id: &str, config: &GpuConfig) {
     println!("{}", "=".repeat(gpu_line.len()));
 
     let clocks = &config.clocks_configuration;
-    println!("Power limit: {}", fmt_setting(config.power_cap, "W"));
-    println!(
-        "Max core clock: {}",
-        fmt_setting(clocks.max_core_clock, "MHz")
-    );
-    println!(
-        "Min core clock: {}",
-        fmt_setting(clocks.min_core_clock, "MHz")
-    );
-    println!(
-        "Max memory clock: {}",
-        fmt_setting(clocks.max_memory_clock, "MHz")
-    );
-    println!(
-        "Min memory clock: {}",
-        fmt_setting(clocks.min_memory_clock, "MHz")
-    );
-    println!("Max voltage: {}", fmt_setting(clocks.max_voltage, "mV"));
-    println!("Min voltage: {}", fmt_setting(clocks.min_voltage, "mV"));
-    println!(
-        "Performance level: {}",
-        debug_setting(config.performance_level)
-    );
-    println!(
-        "PowerMizer mode: {}",
-        debug_setting(config.power_mizer_mode)
-    );
-    println!(
-        "Target temperature: {}",
-        fmt_setting(config.nvidia_thermal_options.target_temperature, "°C")
-    );
-    println!("Voltage boost: {}", fmt_setting(clocks.voltage_boost, "%"));
-    println!(
-        "Core clock offsets: {}",
-        fmt_offsets(&clocks.gpu_clock_offsets)
-    );
-    println!(
-        "Memory clock offsets: {}",
-        fmt_offsets(&clocks.mem_clock_offsets)
-    );
-    println!(
-        "Voltage offset: {}",
-        fmt_setting(clocks.voltage_offset, "mV")
-    );
+    let pmfw = &config.pmfw_options;
+    let mut lines = vec![
+        ("Power limit".to_owned(), fmt_setting(config.power_cap, "W")),
+        (
+            "Max core clock".to_owned(),
+            fmt_setting(clocks.max_core_clock, "MHz"),
+        ),
+        (
+            "Min core clock".to_owned(),
+            fmt_setting(clocks.min_core_clock, "MHz"),
+        ),
+        (
+            "Max memory clock".to_owned(),
+            fmt_setting(clocks.max_memory_clock, "MHz"),
+        ),
+        (
+            "Min memory clock".to_owned(),
+            fmt_setting(clocks.min_memory_clock, "MHz"),
+        ),
+        (
+            "Max voltage".to_owned(),
+            fmt_setting(clocks.max_voltage, "mV"),
+        ),
+        (
+            "Min voltage".to_owned(),
+            fmt_setting(clocks.min_voltage, "mV"),
+        ),
+        (
+            "Performance level".to_owned(),
+            debug_setting(config.performance_level),
+        ),
+        (
+            "PowerMizer mode".to_owned(),
+            debug_setting(config.power_mizer_mode),
+        ),
+        (
+            "Target temperature".to_owned(),
+            fmt_setting(config.nvidia_thermal_options.target_temperature, "°C"),
+        ),
+        (
+            "Voltage boost".to_owned(),
+            fmt_setting(clocks.voltage_boost, "%"),
+        ),
+        (
+            "Core clock offsets".to_owned(),
+            fmt_offsets(&clocks.gpu_clock_offsets),
+        ),
+        (
+            "Memory clock offsets".to_owned(),
+            fmt_offsets(&clocks.mem_clock_offsets),
+        ),
+        (
+            "Voltage offset".to_owned(),
+            fmt_setting(clocks.voltage_offset, "mV"),
+        ),
+    ];
+
     for (label, points) in [
         ("GPU V/F curve", clocks.gpu_vf_curve.len()),
         ("Memory V/F curve", clocks.mem_vf_curve.len()),
         ("NVIDIA V/F curve", clocks.nvidia_gpu_vf_curve.len()),
     ] {
         if points > 0 {
-            println!("{label}: {points} points");
+            lines.push((label.to_owned(), format!("{points} points")));
         }
     }
 
-    let pmfw = &config.pmfw_options;
     for (label, value) in [
         (
             "PMFW acoustic limit",
@@ -356,64 +359,87 @@ fn print_settings(id: &str, config: &GpuConfig) {
         ),
     ] {
         if let Some(value) = value {
-            println!("{label}: {value}");
+            lines.push((label.to_owned(), value));
         }
     }
 
     if let Some(index) = config.power_profile_mode_index {
-        println!("Power profile mode: {index}");
+        lines.push(("Power profile mode".to_owned(), index.to_string()));
     }
     if !config.custom_power_profile_mode_hueristics.is_empty() {
-        println!(
-            "Power profile heuristics: {} components",
-            config.custom_power_profile_mode_hueristics.len()
-        );
+        lines.push((
+            "Power profile heuristics".to_owned(),
+            format!(
+                "{} components",
+                config.custom_power_profile_mode_hueristics.len()
+            ),
+        ));
     }
     if !config.power_states.is_empty() {
         let states = config
             .power_states
             .iter()
             .map(|(kind, indexes)| {
-                format!(
-                    "{kind:?}: [{}]",
-                    indexes
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
+                let indexes = indexes
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{kind:?}: [{indexes}]")
             })
             .collect::<Vec<_>>()
             .join(", ");
-        println!("Power states: {states}");
+        lines.push(("Power states".to_owned(), states));
     }
 
-    let fan = match config.fan_control_settings.as_ref() {
+    let fan = match &config.fan_control_settings {
         _ if !config.fan_control_enabled => "auto".to_owned(),
         Some(settings) if settings.mode == FanControlMode::Static => {
             format!("static {:.0}%", settings.static_speed * 100.0)
         }
         _ => "curve".to_owned(),
     };
-    println!("Fan control: {fan}");
+    lines.push(("Fan control".to_owned(), fan));
 
     if let Some(settings) = &config.fan_control_settings
         && config.fan_control_enabled
     {
         if settings.mode == FanControlMode::Curve {
-            println!("Fan curve: {} points", settings.curve.0.len());
+            lines.push((
+                "Fan curve".to_owned(),
+                format!("{} points", settings.curve.0.len()),
+            ));
         }
-        println!("Fan temperature key: {}", settings.temperature_key);
-        println!("Fan interval: {} ms", settings.interval_ms);
-        if let Some(delay) = settings.spindown_delay_ms {
-            println!("Fan spindown delay: {delay} ms");
+        lines.push((
+            "Fan temperature key".to_owned(),
+            settings.temperature_key.clone(),
+        ));
+        lines.push((
+            "Fan interval".to_owned(),
+            format!("{} ms", settings.interval_ms),
+        ));
+        for (label, value) in [
+            (
+                "Fan spindown delay",
+                settings.spindown_delay_ms.map(|v| format!("{v} ms")),
+            ),
+            (
+                "Fan change threshold",
+                settings.change_threshold.map(|v| v.to_string()),
+            ),
+            (
+                "Fan auto threshold",
+                settings.auto_threshold.map(|v| v.to_string()),
+            ),
+        ] {
+            if let Some(value) = value {
+                lines.push((label.to_owned(), value));
+            }
         }
-        if let Some(threshold) = settings.change_threshold {
-            println!("Fan change threshold: {threshold}");
-        }
-        if let Some(threshold) = settings.auto_threshold {
-            println!("Fan auto threshold: {threshold}");
-        }
+    }
+
+    for (label, value) in lines {
+        println!("{label}: {value}");
     }
 }
 
