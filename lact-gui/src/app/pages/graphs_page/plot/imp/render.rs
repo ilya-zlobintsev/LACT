@@ -32,11 +32,16 @@ impl super::Plot {
         let width = (layout.plot_width * scale).round() as u32;
         let height = (layout.plot_height * scale).round() as u32;
 
-        let cursor = self.cursor_pos.borrow().map(|(x, y)| {
-            let x = x - layout.margins.left as f64;
-            let y = y - layout.margins.top as f64;
-            (x, y)
-        });
+        let cursor = self
+            .cursor_pos
+            .borrow()
+            .map(|(x, y)| {
+                let x = x - layout.margins.left as f64;
+                let y = y - layout.margins.top as f64;
+
+                (x, y)
+            })
+            .filter(|(x, y)| *x > 0.0 && *y > 0.0);
         let mut scene = self.scene.borrow_mut();
 
         scene.reset_with(vello_gpu::ResetOptions {
