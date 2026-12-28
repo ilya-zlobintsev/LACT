@@ -44,9 +44,8 @@ zbus = { version = "6.3.0", default-features = false, features = ["tokio"] }
 
 [profile.release]
 strip = "symbols"
-codegen-units = 1
 opt-level = "s"
-lto = true
+lto = "thin"
 
 [profile.release.package.cairo-rs]
 opt-level = 3
