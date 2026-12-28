@@ -50,7 +50,7 @@ It is possible to run the GUI pointed to a device snapshot. With the daemon stop
 ```
 _LACT_DRM_SYSFS_PATH=./tests/snapshots/nvidia/rtx4070super cargo run --features mock
 ```
-This works for AMD, Intel, and Nvidia snapshots and displays the UI mostly the way it looks on that device (though some things will be missing). Nvidia snapshots require `info.json` and are readonly; AMD/Intel snapshots write to their sysfs files.
+This works for AMD, Intel, and Nvidia snapshots and displays the UI mostly the way it looks on that device (though some things will be missing).
 
 ## Tests
 
