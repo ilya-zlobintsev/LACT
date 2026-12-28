@@ -313,13 +313,6 @@ pub(crate) fn init_controller(
     #[cfg(not(feature = "nvidia"))]
     let nvapi: LazyLock<Option<()>> = LazyLock::new(|| None);
 
-    #[cfg(feature = "mock")]
-    if common.driver == "nvidia"
-        && let Some(controller) = MockGpuController::new(common.clone())
-    {
-        return Ok(Box::new(controller));
-    }
-
     match common.driver.as_str() {
         "amdgpu" | "radeon" => {
             match AmdGpuController::new_from_path(common.clone(), AMD_DRM.as_ref()) {
@@ -336,6 +329,10 @@ pub(crate) fn init_controller(
             } else {
                 error!("Intel DRM library missing, Intel controls will not be available");
             }
+        }
+        #[cfg(feature = "mock")]
+        "nvidia" if let Some(controller) = MockGpuController::new(common.clone()) => {
+            return Ok(Box::new(controller));
         }
         #[cfg(feature = "nvidia")]
         "nvidia" if !cfg!(test) => {
