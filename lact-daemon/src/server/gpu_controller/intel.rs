@@ -5,7 +5,7 @@ use self::drm::DrmProvider;
 #[cfg(feature = "mock")]
 use self::drm::mock::MockDrmProvider;
 use self::drm::{i915::I915DrmProvider, xe::XeDrmProvider};
-use super::{CommonControllerInfo, GpuController, is_real_sysfs_path};
+use super::{CommonControllerInfo, GpuController};
 use crate::{
     bindings::intel::IntelDrm,
     server::gpu_controller::common::fdinfo::{self, DrmUtilMap},
@@ -119,12 +119,6 @@ impl IntelGpuController {
             if let Some(mock) = MockDrmProvider::new(&common.sysfs_path) {
                 break 'drm Box::new(mock) as Box<dyn DrmProvider>;
             }
-
-            ensure!(
-                is_real_sysfs_path(&common.sysfs_path),
-                "Cannot open real Intel DRM device for non-sysfs path '{}' without a mock snapshot",
-                common.sysfs_path.display()
-            );
 
             let drm_fd = common
                 .open_drm_render()

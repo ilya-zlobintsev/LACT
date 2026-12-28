@@ -35,7 +35,7 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::sync::LazyLock;
 use std::sync::Mutex;
-use std::{collections::HashMap, fs, path::Path, path::PathBuf, rc::Rc};
+use std::{collections::HashMap, fs, path::PathBuf, rc::Rc};
 use tokio::{sync::Notify, task::JoinHandle};
 use tracing::{error, warn};
 
@@ -338,7 +338,7 @@ pub(crate) fn init_controller(
             }
         }
         #[cfg(feature = "nvidia")]
-        "nvidia" if is_real_sysfs_path(&common.sysfs_path) => {
+        "nvidia" if !cfg!(test) => {
             if let Some(nvml) = nvml.clone() {
                 match NvidiaGpuController::new(common.clone(), nvml, nvapi.clone()) {
                     Ok(controller) => {
@@ -391,10 +391,6 @@ fn get_embedded_device_name(pci_info: &GpuPciInfo) -> Option<String> {
         })
         .and_then(|subsys_device| subsys_device.as_str())
         .map(str::to_owned)
-}
-
-pub(crate) fn is_real_sysfs_path(path: &Path) -> bool {
-    path.starts_with("/sys/class/drm")
 }
 
 #[cfg(feature = "mock")]

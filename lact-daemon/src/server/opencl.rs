@@ -1,4 +1,4 @@
-use super::gpu_controller::{CommonControllerInfo, is_real_sysfs_path};
+use super::gpu_controller::CommonControllerInfo;
 use crate::server::gpu_controller::PciSlotInfo;
 #[cfg(feature = "mock")]
 use crate::server::gpu_controller::read_mock_snapshot;
@@ -11,9 +11,7 @@ pub async fn get_opencl_info(info: &CommonControllerInfo, unique_vendor: bool) -
     #[cfg(feature = "mock")]
     if let Some(snapshot) = read_mock_snapshot(&info.sysfs_path) {
         return snapshot.info.api_info.opencl_instances.clone();
-    }
-
-    if !is_real_sysfs_path(&info.sysfs_path) {
+    } else if cfg!(test) {
         return vec![];
     }
 
