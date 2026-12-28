@@ -8,7 +8,7 @@ use ash::{ext::image_drm_format_modifier, khr::external_memory_fd, vk};
 use gtk::gdk;
 use itertools::Itertools;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use vello_gpu::kurbo::{Affine, BezPath, PathEl, Point, Stroke};
+use vello_gpu::kurbo::{Affine, BezPath, PathEl, Point, Rect, Stroke};
 use wgpu::{Extent3d, hal, wgc::api::Vulkan};
 
 pub struct RenderBuffer {
@@ -271,40 +271,31 @@ impl super::Plot {
         // Grid
 
         ctx.set_paint(self.colors.border_secondary);
-        ctx.set_stroke(Stroke::new(2.0));
-
-        let mut path = BezPath::with_capacity(20);
 
         for (x_label, _) in &layout.x_labels {
-            path.push(PathEl::MoveTo(layout.plot_coord(*x_label, 0.0)));
-            path.push(PathEl::LineTo(layout.plot_coord(*x_label, layout.y_max)));
+            let x = layout.plot_coord(*x_label, 0.0).x;
+            ctx.fill_rect(&Rect::new(x - 1.0, 0.0, x + 1.0, height));
         }
 
         for (y_label, _) in &layout.y_labels {
-            path.push(PathEl::MoveTo(
-                layout.plot_coord(layout.x_range.0, *y_label),
-            ));
-            path.push(PathEl::LineTo(
-                layout.plot_coord(layout.x_range.1, *y_label),
-            ));
+            let y = layout.plot_coord(layout.x_range.0, *y_label).y;
+            ctx.fill_rect(&Rect::new(0.0, y - 1.0, width, y + 1.0));
         }
 
-        ctx.stroke_path(&path);
-
-        let mut path = BezPath::with_capacity(4);
-
         ctx.set_paint(self.colors.border);
-        ctx.set_stroke(Stroke::new(3.0));
+
+        let axis_thickness = 3.0;
 
         // X axis
-        path.push(PathEl::MoveTo(Point::new(0.0, height)));
-        path.push(PathEl::LineTo(Point::new(width, height)));
+        ctx.fill_rect(&Rect::new(0.0, height - axis_thickness, width, height));
 
         // Y axis
-        path.push(PathEl::MoveTo(Point::new(0.0, height)));
-        path.push(PathEl::LineTo(Point::new(0.0, 0.0)));
-
-        ctx.stroke_path(&path);
+        ctx.fill_rect(&Rect::new(
+            0.0,
+            0.0,
+            axis_thickness,
+            height - axis_thickness,
+        ));
 
         // Hover cross
         if let Some((x, y)) = cursor {
