@@ -287,21 +287,6 @@ impl super::Plot {
             ctx.fill_rect(&Rect::new(0.0, y - 1.0, width, y + 1.0));
         }
 
-        ctx.set_paint(self.colors.border);
-
-        let axis_thickness = 3.0;
-
-        // X axis
-        ctx.fill_rect(&Rect::new(0.0, height - axis_thickness, width, height));
-
-        // Y axis
-        ctx.fill_rect(&Rect::new(
-            0.0,
-            0.0,
-            axis_thickness,
-            height - axis_thickness,
-        ));
-
         // Hover cross
         if let Some((x, y)) = cursor {
             ctx.set_paint(self.colors.accent_bg);
@@ -379,6 +364,20 @@ impl super::Plot {
 
             ctx.stroke_path(&path);
         }
+
+        let axis_thickness = 3.0;
+        ctx.set_paint(self.colors.border);
+
+        // X axis
+        ctx.fill_rect(&Rect::new(0.0, height - axis_thickness, width, height));
+
+        // Y axis
+        ctx.fill_rect(&Rect::new(
+            0.0,
+            0.0,
+            axis_thickness,
+            height - axis_thickness,
+        ));
 
         Ok(())
     }
