@@ -46,11 +46,11 @@ When making changes, please make as few assumptions as possible about the hardwa
 
 One example of this is that certain GPU generations only report fan speed as an absolute RPM value, while others only report it as a percentage value, and most report both. The code needs to be able to handle such edge cases gracefully.
 
-It is possible to run the GUI pointed to a device snapshot. This only works for simulating AMD cards. With the daemon stopped, you can run something like this:
+It is possible to run the GUI pointed to a device snapshot. With the daemon stopped, you can run something like this:
 ```
-_LACT_DRM_SYSFS_PATH=./lact-daemon/src/tests/data/amd/rx9070 cargo run
+_LACT_DRM_SYSFS_PATH=./tests/snapshots/nvidia/rtx4070super cargo run --features mock
 ```
-This will display the UI mostly the way it looks on that device (though some things will be missing). It is also readonly, applying settings is not supported.
+This works for AMD, Intel, and Nvidia snapshots and displays the UI mostly the way it looks on that device (though some things will be missing).
 
 ## Tests
 

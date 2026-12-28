@@ -2,6 +2,8 @@
 mod amd;
 pub mod common;
 mod intel;
+#[cfg(feature = "mock")]
+mod mock;
 #[cfg(feature = "nvidia")]
 mod nvidia;
 
@@ -10,6 +12,8 @@ use intel::IntelGpuController;
 use lact_schema::DeviceApiInfo;
 use lact_schema::DeviceType;
 use lact_schema::ProcessList;
+#[cfg(feature = "mock")]
+use mock::MockGpuController;
 #[cfg(feature = "nvidia")]
 use nvidia::NvidiaGpuController;
 use tokio::join;
@@ -326,8 +330,12 @@ pub(crate) fn init_controller(
                 error!("Intel DRM library missing, Intel controls will not be available");
             }
         }
+        #[cfg(feature = "mock")]
+        "nvidia" if let Some(controller) = MockGpuController::new(common.clone()) => {
+            return Ok(Box::new(controller));
+        }
         #[cfg(feature = "nvidia")]
-        "nvidia" => {
+        "nvidia" if !cfg!(test) => {
             if let Some(nvml) = nvml.clone() {
                 match NvidiaGpuController::new(common.clone(), nvml, nvapi.clone()) {
                     Ok(controller) => {
