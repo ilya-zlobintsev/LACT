@@ -216,8 +216,8 @@ impl relm4::Component for GraphsPage {
                 let mut data = self.stats_data.write().unwrap();
                 data.update(&stats, self.vram_clock_ratio);
 
-                let time_period_seconds = self.time_period_seconds_adj.value() as i64;
-                data.trim(jiff::SignedDuration::from_secs(time_period_seconds));
+                let time_period_seconds = self.time_period_seconds_adj.value() * 1.1; // Leave some to avoid cutting off the graph
+                data.trim(jiff::SignedDuration::from_secs_f64(time_period_seconds));
             }
             GraphsPageMsg::SetConfig(configured_plots) => {
                 let mut plots = self.plots.guard();

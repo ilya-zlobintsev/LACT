@@ -190,35 +190,24 @@ impl StatsData {
         self.throttling.clear();
     }
 
-    pub fn trim(&mut self, last_seconds: jiff::SignedDuration) {
-        // Limit data to N seconds
-        for data in self.stats.values_mut() {
-            let maximum_point = data
-                .last()
-                .map(|(date_time, _)| *date_time)
-                .unwrap_or_default();
+    pub fn trim(&mut self, period: jiff::SignedDuration) {
+        let Some(last_timestamp) = self.last_timestamp() else {
+            return;
+        };
 
-            data.retain(|(time_point, _)| ((maximum_point - *time_point) / 1000) < last_seconds);
+        let earliest = last_timestamp - period;
+
+        for data in self.stats.values_mut() {
+            let first_valid = data.partition_point(|(timestamp, _)| *timestamp < earliest);
+            data.drain(..first_valid);
+        }
+
+        for throttle in &mut self.throttling {
+            let first_valid = throttle.partition_point(|(timestamp, _)| *timestamp < earliest);
+            throttle.drain(..first_valid);
         }
 
         self.stats.retain(|_, data| !data.is_empty());
-
-        // Limit data to N seconds
-        let last_timestamp = self
-            .stats
-            .values()
-            .flatten()
-            .map(|(date_time, _)| *date_time)
-            .next_back()
-            .unwrap_or_default();
-
-        self.throttling.retain(|section| {
-            if let Some((last_time_point, _)) = section.last() {
-                ((last_timestamp - *last_time_point) / 1000) < last_seconds
-            } else {
-                true
-            }
-        });
     }
 }
 
