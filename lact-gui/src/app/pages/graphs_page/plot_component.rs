@@ -5,11 +5,11 @@ use super::{
     plot::Plot,
     stat::{StatType, StatsData},
 };
-use crate::I18N;
 use crate::app::utils::dnd::DynamicIndexValue;
+use crate::{I18N, app::pages::graphs_page::plot::LegendLabel};
 use gtk::{
     gdk,
-    glib::{subclass::types::ObjectSubclassIsExt, types::StaticType, value::ToValue},
+    glib::types::StaticType,
     prelude::{
         AdjustmentExt, BoxExt, ButtonExt, CheckButtonExt, ObjectExt, OrientableExt, PopoverExt,
         WidgetExt,
@@ -47,7 +47,6 @@ pub struct PlotComponentConfig {
 #[derive(Debug, Clone)]
 pub enum PlotComponentMsg {
     Redraw,
-    FrameRendered,
     UpdatedSelection,
 }
 
@@ -68,20 +67,20 @@ impl relm4::factory::FactoryComponent for PlotComponent {
 
                     #[name = "plot"]
                     Plot {
-                    set_data: self.data.clone(),
-                    set_margin_all: 5,
+                        set_data: self.data.clone(),
+                        set_margin_all: 5,
 
-                    #[watch]
-                    set_cursor: self.get_cursor().as_ref(),
-                    #[watch]
-                    set_time_period_seconds: self.time_period.value() as i64,
-                    add_binding: (&self.print_extra_info, "print-extra-info"),
+                        #[watch]
+                        set_cursor: self.get_cursor().as_ref(),
+                        #[watch]
+                        set_time_period_seconds: self.time_period.value() as i64,
+                        // add_binding: (&self.print_extra_info, "print-extra-info"),
 
-                    set_stats: self.selected_stats(),
+                        set_stats: self.selected_stats(),
 
-                        connect_frame_rendered[sender] => move || {
-                            sender.input(PlotComponentMsg::FrameRendered);
-                        },
+                        // connect_frame_rendered[sender] => move || {
+                        //     sender.input(PlotComponentMsg::FrameRendered);
+                        // },
                     },
 
                     gtk::ScrolledWindow {
@@ -158,16 +157,16 @@ impl relm4::factory::FactoryComponent for PlotComponent {
                     #[watch]
                     set_actions: if self.edit_mode.value() { gdk::DragAction::MOVE } else { gdk::DragAction::empty() },
 
-                    connect_prepare[plot, index, edit_mode = self.edit_mode.clone()] => move |drag_source, _, _| {
-                        if edit_mode.value() {
-                            if let Some(texture) = plot.imp().get_last_texture() {
-                                drag_source.set_icon(Some(&texture), 0, 0);
-                            }
-                            Some(gdk::ContentProvider::for_value(&DynamicIndexValue(index.clone()).to_value()))
-                        } else {
-                            None
-                        }
-                    }
+                    // connect_prepare[plot, index, edit_mode = self.edit_mode.clone()] => move |drag_source, _, _| {
+                    //     if edit_mode.value() {
+                    //         if let Some(texture) = plot.imp().get_last_texture() {
+                    //             drag_source.set_icon(Some(&texture), 0, 0);
+                    //         }
+                    //         Some(gdk::ContentProvider::for_value(&DynamicIndexValue(index.clone()).to_value()))
+                    //     } else {
+                    //         None
+                    //     }
+                    // }
                 },
 
                 add_controller = gtk::DropTarget {
@@ -246,10 +245,6 @@ impl relm4::factory::FactoryComponent for PlotComponent {
     ) {
         match msg {
             PlotComponentMsg::Redraw => {
-                widgets.plot.set_dirty(true);
-                widgets.plot.queue_draw();
-            }
-            PlotComponentMsg::FrameRendered => {
                 widgets.plot.queue_draw();
                 self.update_legend(widgets);
             }
@@ -278,7 +273,29 @@ impl relm4::factory::Position<GridPosition, DynamicIndex> for PlotComponent {
 
 impl PlotComponent {
     fn update_legend(&mut self, widgets: &PlotComponentWidgets) {
-        let labels = widgets.plot.labels();
+        let data = self.data.read().unwrap();
+
+        let selected_stats = self.selected_stats();
+        let series = data.get_series(&selected_stats);
+
+        let labels = series
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, (stat, data))| {
+                let value = data.last()?.1;
+                Some(LegendLabel {
+                    text: format!(
+                        "{}: {value:.*}{}",
+                        stat.display(),
+                        stat.precision(),
+                        stat.unit()
+                    )
+                    .into(),
+                    color: widgets.plot.colors().data_color(i),
+                })
+            })
+            .collect::<Vec<LegendLabel>>();
+
         let mut legend = self.legend.guard();
 
         while legend.len() > labels.len() {

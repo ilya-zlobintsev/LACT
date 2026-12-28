@@ -1,7 +1,9 @@
 use crate::{
     I18N,
     app::{
-        APP_BROKER, msg::AppMsg, pages::graphs_page::plot::PlotColorScheme,
+        APP_BROKER,
+        msg::AppMsg,
+        pages::graphs_page::plot::{ColorExt, PlotColorScheme},
         utils::formatting::fmt_value_with_unit,
     },
 };
@@ -473,7 +475,7 @@ impl VfCurveEditor {
         let backend = CairoBackend::new(ctx, (width as u32, height as u32)).unwrap();
 
         let root = backend.into_drawing_area();
-        root.fill(&colors.background).unwrap();
+        root.fill(&colors.background.to_plotters()).unwrap();
 
         let min_point = points.first().unwrap();
         let max_point = points.last().unwrap();
@@ -507,12 +509,12 @@ impl VfCurveEditor {
 
         chart
             .configure_mesh()
-            .axis_style(colors.border_secondary)
-            .bold_line_style(colors.border)
+            .axis_style(colors.border_secondary.to_plotters())
+            .bold_line_style(colors.border.to_plotters())
             .x_label_formatter(&|voltage| fmt_value_with_unit(voltage, &fl!(I18N, "mv")))
             .y_label_formatter(&|clock| fmt_value_with_unit(clock, &fl!(I18N, "mhz")))
-            .x_label_style(("sans-serif", 14, &colors.text))
-            .y_label_style(("sans-serif", 14, &colors.text))
+            .x_label_style(("sans-serif", 14, &colors.text.to_plotters()))
+            .y_label_style(("sans-serif", 14, &colors.text.to_plotters()))
             .x_desc(fl!(I18N, "voltage"))
             .y_desc(fl!(I18N, "frequency"))
             .draw()
@@ -521,16 +523,19 @@ impl VfCurveEditor {
         chart
             .draw_series(LineSeries::new(
                 points.iter().map(vf_point_coords),
-                &colors.success,
+                &colors.success.to_plotters(),
             ))
             .unwrap()
             .label(fl!(I18N, "vf-active-curve"))
             .legend(move |(x, y)| {
-                Rectangle::new([(x - 15, y + 2), (x, y - 1)], colors.success.filled())
+                Rectangle::new(
+                    [(x - 15, y + 2), (x, y - 1)],
+                    colors.success.to_plotters().filled(),
+                )
             });
 
         if curve_has_offsets(points) {
-            let base_line_style = colors.success.mix(0.3);
+            let base_line_style = colors.success.to_plotters().mix(0.3);
             chart
                 .draw_series(LineSeries::new(
                     points.iter().map(vf_point_base_coords),
@@ -560,11 +565,11 @@ impl VfCurveEditor {
 
             for (curve, label, color) in curves {
                 chart
-                    .draw_series(LineSeries::new(curve, &color))
+                    .draw_series(LineSeries::new(curve, &color.to_plotters()))
                     .unwrap()
                     .label(label)
                     .legend(move |(x, y)| {
-                        Rectangle::new([(x - 15, y + 2), (x, y - 1)], color.filled())
+                        Rectangle::new([(x - 15, y + 2), (x, y - 1)], color.to_plotters().filled())
                     });
             }
         }
@@ -607,7 +612,7 @@ impl VfCurveEditor {
                         8,
                         5,
                         ShapeStyle {
-                            color: colors.text.mix(0.5),
+                            color: colors.text.to_plotters().mix(0.5),
                             filled: false,
                             stroke_width: 1,
                         },
@@ -616,10 +621,10 @@ impl VfCurveEditor {
             }
         }
 
-        let active_style = colors.text;
-        let hovered_style = colors.accent_bg;
-        let selected_style = colors.accent_bg.mix(0.8);
-        let selected_area_style = colors.text.mix(0.1);
+        let active_style = colors.text.to_plotters();
+        let hovered_style = colors.accent_bg.to_plotters();
+        let selected_style = colors.accent_bg.to_plotters().mix(0.8);
+        let selected_area_style = colors.text.to_plotters().mix(0.1);
 
         let hovered_point = self
             .dragging_point
@@ -649,7 +654,7 @@ impl VfCurveEditor {
             .draw_series(PointSeries::of_element(
                 points.iter().map(vf_point_coords).enumerate(),
                 3,
-                ShapeStyle::from(&colors.success).filled(),
+                ShapeStyle::from(&colors.success.to_plotters()).filled(),
                 &|(i, coord), mut size, mut style| {
                     if let Some((selected_start, selected_end)) = selected_voltage_range {
                         let voltage = coord.0 as usize;
@@ -700,7 +705,7 @@ impl VfCurveEditor {
 
                     let text_style = TextStyle {
                         font: ("sans-serif", 15).into(),
-                        color: colors.text.to_backend_color(),
+                        color: colors.text.to_plotters().to_backend_color(),
                         pos: Pos::default(),
                     };
 
@@ -730,9 +735,9 @@ impl VfCurveEditor {
             .position(SeriesLabelPosition::UpperLeft)
             .margin(20)
             .legend_area_size(5)
-            .label_font(("sans-serif", 16, &colors.text))
+            .label_font(("sans-serif", 16, &colors.text.to_plotters()))
             .position(SeriesLabelPosition::UpperLeft)
-            .background_style(colors.background.mix(0.6))
+            .background_style(colors.background.to_plotters().mix(0.6))
             .draw()
             .unwrap();
 

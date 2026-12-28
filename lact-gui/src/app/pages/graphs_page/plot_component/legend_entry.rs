@@ -1,14 +1,14 @@
 use gtk::prelude::{
     BoxExt as _, DrawingAreaExt as _, DrawingAreaExtManual as _, OrientableExt as _, WidgetExt as _,
 };
-use plotters::style::RGBAColor;
 use std::{cell::Cell, rc::Rc, sync::Arc};
+use vello_gpu::color::{AlphaColor, Srgb};
 
-use crate::app::pages::graphs_page::plot::LegendLabel;
+use crate::app::pages::graphs_page::plot::{ColorExt as _, LegendLabel};
 
 pub struct LegendEntry {
     text: Arc<str>,
-    color: Rc<Cell<RGBAColor>>,
+    color: Rc<Cell<AlphaColor<Srgb>>>,
 }
 
 impl LegendEntry {
@@ -43,12 +43,7 @@ impl relm4::factory::FactoryComponent for LegendEntry {
 
                 set_draw_func[color = self.color.clone()] => move |_, cr, width, height| {
                     let color = color.get();
-                    cr.set_source_rgba(
-                        f64::from(color.0) / 255.0,
-                        f64::from(color.1) / 255.0,
-                        f64::from(color.2) / 255.0,
-                        color.3,
-                    );
+                    cr.set_source(color.to_cairo_pattern()).unwrap();
                     cr.rectangle(0.0, 0.0, f64::from(width), f64::from(height));
                     cr.fill().ok();
                 },

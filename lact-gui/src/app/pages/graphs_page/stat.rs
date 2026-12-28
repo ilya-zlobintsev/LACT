@@ -1,16 +1,19 @@
+use jiff::Timestamp;
 use lact_schema::{DeviceStats, TemperatureKey};
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::BTreeMap};
 
 #[derive(Default, Debug)]
 pub struct StatsData {
-    stats: BTreeMap<StatType, Vec<(i64, f64)>>,
-    throttling: Vec<Vec<(i64, Vec<String>)>>,
+    stats: BTreeMap<StatType, Vec<(Timestamp, f64)>>,
+    throttling: Vec<Vec<(Timestamp, Vec<String>)>>,
 }
+
+pub type StatSeriesRef<'a> = &'a [(Timestamp, f64)];
 
 impl StatsData {
     pub fn update(&mut self, stats: &DeviceStats, vram_clock_ratio: f64) {
-        let timestamp = jiff::Timestamp::now().as_millisecond();
+        let timestamp = Timestamp::now();
         self.update_with_timestamp(stats, vram_clock_ratio, timestamp);
     }
 
@@ -18,7 +21,7 @@ impl StatsData {
         &mut self,
         stats: &DeviceStats,
         vram_clock_ratio: f64,
-        timestamp: i64,
+        timestamp: Timestamp,
     ) {
         for (name, temperature) in &stats.temps {
             if let Some(value) = temperature.value.current {
@@ -149,24 +152,24 @@ impl StatsData {
         self.stats.keys()
     }
 
-    pub fn throttling_sections(&self) -> &[Vec<(i64, Vec<String>)>] {
-        &self.throttling
-    }
+    // pub fn throttling_sections(&self) -> &[Vec<(i64, Vec<String>)>] {
+    //     &self.throttling
+    // }
 
-    pub fn get_stats<'a>(
+    pub fn get_series<'a>(
         &'a self,
         stats: &'a [StatType],
-    ) -> impl Iterator<Item = (&'a StatType, &'a [(i64, f64)])> {
+    ) -> impl Iterator<Item = (&'a StatType, StatSeriesRef<'a>)> {
         stats
             .iter()
             .filter_map(|stat_type| Some((stat_type, self.stats.get(stat_type)?.as_slice())))
     }
 
-    pub fn all_stats(&self) -> &BTreeMap<StatType, Vec<(i64, f64)>> {
+    pub fn all_stats(&self) -> &BTreeMap<StatType, Vec<(Timestamp, f64)>> {
         &self.stats
     }
 
-    pub fn first_timestamp(&self) -> Option<i64> {
+    pub fn first_timestamp(&self) -> Option<Timestamp> {
         self.stats
             .values()
             .filter_map(|points| points.first())
@@ -174,7 +177,7 @@ impl StatsData {
             .min()
     }
 
-    pub fn last_timestamp(&self) -> Option<i64> {
+    pub fn last_timestamp(&self) -> Option<Timestamp> {
         self.stats
             .values()
             .filter_map(|points| points.last())
@@ -187,7 +190,7 @@ impl StatsData {
         self.throttling.clear();
     }
 
-    pub fn trim(&mut self, last_seconds: i64) {
+    pub fn trim(&mut self, last_seconds: jiff::SignedDuration) {
         // Limit data to N seconds
         for data in self.stats.values_mut() {
             let maximum_point = data
@@ -211,7 +214,7 @@ impl StatsData {
 
         self.throttling.retain(|section| {
             if let Some((last_time_point, _)) = section.last() {
-                ((last_timestamp - last_time_point) / 1000) < last_seconds
+                ((last_timestamp - *last_time_point) / 1000) < last_seconds
             } else {
                 true
             }
@@ -266,7 +269,7 @@ impl StatType {
         }
     }
 
-    pub fn metric(&self) -> &'static str {
+    pub fn unit(&self) -> &'static str {
         use StatType::*;
         match self {
             GpuClock | GpuTargetClock | VramClock | Clockspeed(_) => "MHz",

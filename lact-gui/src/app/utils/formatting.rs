@@ -127,13 +127,12 @@ pub fn fmt_clockspeed(clock_mhz: Option<u64>, ratio: f64) -> String {
     )
 }
 
-pub fn fmt_timestamp_to_dt(timestamp_ms: &i64) -> String {
-    fmt_timestamp_to_dt_with_tz(timestamp_ms, jiff::tz::TimeZone::system())
+pub fn fmt_timestamp_to_dt(timestamp: jiff::Timestamp) -> String {
+    fmt_timestamp_to_dt_with_tz(timestamp, jiff::tz::TimeZone::system())
 }
 
-fn fmt_timestamp_to_dt_with_tz(timestamp_ms: &i64, tz: jiff::tz::TimeZone) -> String {
-    let date_time = jiff::Timestamp::from_millisecond(*timestamp_ms).unwrap();
-    jiff::ZonedDateTime::new(date_time, tz)
+fn fmt_timestamp_to_dt_with_tz(timestamp: jiff::Timestamp, tz: jiff::tz::TimeZone) -> String {
+    jiff::ZonedDateTime::new(timestamp, tz)
         .strftime("%H:%M:%S")
         .to_string()
 }
