@@ -1207,25 +1207,52 @@ impl GpuController for NvidiaGpuController {
                     asic_name: None,
                     chip_class: device.architecture().map(|arch| arch.to_string()).ok(),
                     compute_units: None,
-                    streaming_multiprocessors: driver_handle
-                        .and_then(|handle| handle.get_sm_count().ok()),
+                    streaming_multiprocessors: driver_handle.and_then(|handle| {
+                        handle
+                            .get_sm_count()
+                            .inspect_err(|err| warn!("could not get SM count: {err:#}"))
+                            .ok()
+                    }),
                     cuda_cores: device.num_cores().ok(),
                     vram_type: driver_handle
-                        .and_then(|handle| handle.get_ram_type().ok())
+                        .and_then(|handle| {
+                            handle
+                                .get_ram_type()
+                                .inspect_err(|err| warn!("could not get VRAM type: {err:#}"))
+                                .ok()
+                        })
                         .map(str::to_owned),
                     vram_clock_ratio: 1.0,
                     isa: None,
                     vram_vendor: driver_handle
-                        .and_then(|handle| handle.get_ram_vendor().ok())
+                        .and_then(|handle| {
+                            handle
+                                .get_ram_vendor()
+                                .inspect_err(|err| warn!("could not get VRAM vendor: {err:#}"))
+                                .ok()
+                        })
                         .map(str::to_owned),
-                    vram_bit_width: driver_handle.and_then(|handle| handle.get_bus_width().ok()),
+                    vram_bit_width: driver_handle.and_then(|handle| {
+                        handle
+                            .get_bus_width()
+                            .inspect_err(|err| warn!("could not get VRAM bus width: {err:#}"))
+                            .ok()
+                    }),
                     vram_max_bw: None,
                     cache_info: driver_handle
-                        .and_then(|handle| handle.get_l2_cache_size().ok())
+                        .and_then(|handle| {
+                            handle
+                                .get_l2_cache_size()
+                                .inspect_err(|err| warn!("could not get L2 cache size: {err:#}"))
+                                .ok()
+                        })
                         .map(|size| CacheInfo::Nvidia { l2: size }),
-                    rop_info: driver_handle
-                        .as_ref()
-                        .and_then(|handle| handle.get_rop_info().ok()),
+                    rop_info: driver_handle.as_ref().and_then(|handle| {
+                        handle
+                            .get_rop_info()
+                            .inspect_err(|err| warn!("could not get ROP info: {err:#}"))
+                            .ok()
+                    }),
                     memory_info: device
                         .bar1_memory_info()
                         .map(|bar_info| DrmMemoryInfo {
