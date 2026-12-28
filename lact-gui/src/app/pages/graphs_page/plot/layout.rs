@@ -45,10 +45,10 @@ impl PlotLayout {
         widget: &gtk::Widget,
     ) -> anyhow::Result<Self> {
         let unit = if series.len() >= 2 {
-            let mut metric = series[0].0.unit();
+            let mut metric = series[0].0.suffix();
             // Only display a suffix if it's the same across all metrics on the plot
             for (stat, _) in &series[1..] {
-                if stat.unit() != metric {
+                if stat.suffix() != metric {
                     metric = "";
                     break;
                 }
@@ -57,7 +57,7 @@ impl PlotLayout {
         } else {
             series
                 .first()
-                .map(|(stat, _)| stat.unit())
+                .map(|(stat, _)| stat.suffix())
                 .unwrap_or_default()
         };
 

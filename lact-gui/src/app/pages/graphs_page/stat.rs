@@ -269,17 +269,17 @@ impl StatType {
         }
     }
 
-    pub fn unit(&self) -> &'static str {
+    pub fn suffix(&self) -> &'static str {
         use StatType::*;
         match self {
-            GpuClock | GpuTargetClock | VramClock | Clockspeed(_) => "MHz",
-            VramSize | VramUsed | GttSize | GttUsed => "MiB",
-            GpuVoltage | Voltage(_) => "mV",
+            GpuClock | GpuTargetClock | VramClock | Clockspeed(_) => " MHz",
+            VramSize | VramUsed | GttSize | GttUsed => " MiB",
+            GpuVoltage | Voltage(_) => " mV",
             Temperature(_) => "℃",
-            FanRpm => "RPM",
+            FanRpm => " RPM",
             FanPwm => "%",
             GpuUsage => "%",
-            PowerCurrent | PowerAverage | PowerCap | Power(_) => "W",
+            PowerCurrent | PowerAverage | PowerCap | Power(_) => " W",
         }
     }
 

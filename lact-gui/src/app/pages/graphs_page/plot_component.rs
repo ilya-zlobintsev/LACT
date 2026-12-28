@@ -288,7 +288,7 @@ impl PlotComponent {
                         "{}: {value:.*}{}",
                         stat.display(),
                         stat.precision(),
-                        stat.unit()
+                        stat.suffix()
                     )
                     .into(),
                     color: widgets.plot.colors().data_color(i),
