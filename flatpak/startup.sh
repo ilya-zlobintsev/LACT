@@ -18,13 +18,13 @@ if [ ! -e "${DAEMON_SOCKET}" ]; then
         EXIT_CODE=0
     else
         YAD_OUTPUT=$(yad --title="LACT Flatpak Setup" \
-        --text="The LACT system service could not be found.
+        --text="The LACT system service is not installed or not running.
 In order to edit GPU settings, LACT requires a service to be running as root.
-This setup will install <u><tt>lactd.service</tt></u> outside of the Flatpak sandbox.
+This setup will install or update <u><tt>lactd.service</tt></u> outside of the Flatpak sandbox.
 
 It is possible to skip this step if you wish to use LACT only for information and monitoring.
 
-Do you wish to install the service?" \
+Do you wish to set up the service?" \
         --form \
         --field "Autostart service at boot":CHK "TRUE")
         EXIT_CODE=$?
@@ -63,17 +63,19 @@ WantedBy=multi-user.target\
 
         echo "${UNIT}" | flatpak-spawn --host tee /tmp/lact-unit-setup
 
-        flatpak-spawn --host $ROOT_WRAPPER sh -c "cp /tmp/lact-unit-setup ${UNIT_PATH} && (chcon -R -t bin_t $DAEMON_SH_PATH || true)"
+        flatpak-spawn --host $ROOT_WRAPPER cp /tmp/lact-unit-setup "${UNIT_PATH}"
         echo "Unit file created at ${UNIT_PATH}"
 
         flatpak-spawn --host rm /tmp/lact-unit-setup
 
+        RELOAD_UNIT="systemctl daemon-reload && (systemctl reset-failed lactd.service || true)"
+
         if [ "${AUTOSTART}" == "TRUE" ]; then
             echo "Enabling the service with autostart"
-            flatpak-spawn --host $ROOT_WRAPPER sh -c "systemctl daemon-reload && systemctl enable --now lactd.service"
+            flatpak-spawn --host $ROOT_WRAPPER sh -c "${RELOAD_UNIT} && systemctl enable --now lactd.service"
         else
             echo "Starting the service without autostart"
-            flatpak-spawn --host $ROOT_WRAPPER sh -c "systemctl daemon-reload && systemctl start lactd.service"
+            flatpak-spawn --host $ROOT_WRAPPER sh -c "${RELOAD_UNIT} && systemctl start lactd.service"
         fi
 
         if [ "${LACT_UNATTENDED_SETUP}" != "true" ]; then
