@@ -68,7 +68,7 @@ impl relm4::factory::FactoryComponent for PlotComponent {
                     #[name = "plot"]
                     Plot {
                         set_data: self.data.clone(),
-                        set_margin_all: 5,
+                        set_margin_all: 10,
 
                         #[watch]
                         set_cursor: self.get_cursor().as_ref(),
