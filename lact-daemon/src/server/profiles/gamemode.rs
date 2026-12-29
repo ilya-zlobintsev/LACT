@@ -31,26 +31,13 @@ pub struct GameModeConnector {
 
 impl GameModeConnector {
     pub fn new(process_list: &ProfileProcessMap) -> Option<Self> {
-        let mut base_args: Vec<OsString> = vec![];
-        let program_name = if *IS_FLATBOX {
-            base_args.extend_from_slice(&[
-                "--target".into(),
-                "1".into(),
-                "--all".into(),
-                "--".into(),
-                "sudo".into(),
-            ]);
-            "nsenter"
-        } else {
-            "sudo"
-        };
+        let flatbox = *IS_FLATBOX;
+        let program_name = if flatbox { "nsenter" } else { "sudo" };
 
         let mut args_sets = BTreeMap::new();
 
         for (pid, info) in process_list {
             if info.name.as_ref() == PROCESS_NAME {
-                let mut base_args = base_args.clone();
-
                 let pid = PID::from(*pid);
                 let process_path = PathBuf::from(pid);
                 let metadata = process_path
@@ -79,9 +66,24 @@ impl GameModeConnector {
 
                 info!("connecting to gamemode with '{dbus_addr_env}'");
 
+                // sudo-rs refuses to run with no_new_privs set by Flatbox.
+                let mut base_args: Vec<OsString> = if flatbox {
+                    vec![
+                        "--target".into(),
+                        "1".into(),
+                        "--all".into(),
+                        "--".into(),
+                        "setpriv".into(),
+                        format!("--reuid={gamemode_uid}").into(),
+                        format!("--regid={}", metadata.gid()).into(),
+                        "--clear-groups".into(),
+                        "--".into(),
+                        "env".into(),
+                    ]
+                } else {
+                    vec!["-u".into(), format!("#{gamemode_uid}").into()]
+                };
                 base_args.extend_from_slice(&[
-                    "-u".into(),
-                    format!("#{gamemode_uid}").into(),
                     dbus_addr_env.into(),
                     "busctl".into(),
                     "--user".into(),
