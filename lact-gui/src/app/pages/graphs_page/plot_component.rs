@@ -5,7 +5,7 @@ use super::{
     plot::Plot,
     stat::{StatType, StatsData},
 };
-use crate::app::utils::dnd::DynamicIndexValue;
+use crate::app::utils::{dnd::DynamicIndexValue, formatting::fmt_stat};
 use crate::{I18N, app::pages::graphs_page::plot::LegendLabel};
 use gtk::{
     gdk,
@@ -284,13 +284,7 @@ impl PlotComponent {
             .filter_map(|(i, (stat, data))| {
                 let value = data.last()?.1;
                 Some(LegendLabel {
-                    text: format!(
-                        "{}: {value:.*}{}",
-                        stat.display(),
-                        stat.precision(),
-                        stat.suffix()
-                    )
-                    .into(),
+                    text: fmt_stat(value, stat).into(),
                     color: widgets.plot.colors().data_color(i),
                 })
             })

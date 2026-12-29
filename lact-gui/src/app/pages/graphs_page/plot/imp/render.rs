@@ -1,5 +1,5 @@
 use crate::app::pages::graphs_page::{
-    plot::layout::PlotLayout,
+    plot::{imp::HoveredPoint, layout::PlotLayout},
     plots_bin::{FOURCC_FORMAT, PlotContext, VK_FORMAT},
     stat::{StatSeriesRef, StatType},
 };
@@ -8,7 +8,7 @@ use ash::{ext::image_drm_format_modifier, khr::external_memory_fd, vk};
 use gtk::gdk;
 use itertools::Itertools;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use vello_gpu::kurbo::{Affine, BezPath, PathEl, Point, Rect, Stroke};
+use vello_gpu::kurbo::{Affine, BezPath, Circle, PathEl, Point, Rect, Shape as _, Stroke};
 use wgpu::{Extent3d, hal, wgc::api::Vulkan};
 
 pub struct RenderBuffer {
@@ -21,27 +21,23 @@ pub struct RenderBuffer {
     offset: u32,
 }
 
+pub struct RenderParams<'a> {
+    pub scale: f64,
+    pub series: &'a [(&'a StatType, StatSeriesRef<'a>)],
+    pub cursor: Option<Point>,
+    pub hovered_point: Option<HoveredPoint>,
+}
+
 impl super::Plot {
     pub fn render(
         &self,
         ctx: &mut PlotContext,
         layout: &PlotLayout,
-        scale: f64,
-        series: &[(&StatType, StatSeriesRef<'_>)],
+        params: RenderParams<'_>,
     ) -> anyhow::Result<gdk::Texture> {
-        let width = (layout.plot_width * scale).round() as u32;
-        let height = (layout.plot_height * scale).round() as u32;
+        let width = (layout.plot_width * params.scale).round() as u32;
+        let height = (layout.plot_height * params.scale).round() as u32;
 
-        let cursor = self
-            .cursor_pos
-            .borrow()
-            .map(|(x, y)| {
-                let x = x - layout.margins.left as f64;
-                let y = y - layout.margins.top as f64;
-
-                (x, y)
-            })
-            .filter(|(x, y)| *x > 0.0 && *y > 0.0);
         let mut scene = self.scene.borrow_mut();
 
         scene.reset_with(vello_gpu::ResetOptions {
@@ -53,7 +49,7 @@ impl super::Plot {
             .setup_buffer(ctx, width, height)
             .context("Texture setup failed")?;
 
-        self.render_scene(&mut scene, width, height, scale, series, layout, cursor)?;
+        self.render_scene(&mut scene, width, height, layout, params)?;
 
         let mut encoder = ctx
             .device
@@ -258,20 +254,17 @@ impl super::Plot {
         Ok(buffer)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_scene(
         &self,
         ctx: &mut vello_gpu::Scene,
         width: u32,
         height: u32,
-        scale: f64,
-        series: &[(&StatType, StatSeriesRef<'_>)],
         layout: &PlotLayout,
-        cursor: Option<(f64, f64)>,
+        params: RenderParams<'_>,
     ) -> anyhow::Result<()> {
-        let width = width as f64 / scale;
-        let height = height as f64 / scale;
-        ctx.set_transform(Affine::scale(scale));
+        let width = width as f64 / params.scale;
+        let height = height as f64 / params.scale;
+        ctx.set_transform(Affine::scale(params.scale));
 
         // Grid
 
@@ -288,11 +281,8 @@ impl super::Plot {
         }
 
         // Hover cross
-        if let Some((x, y)) = cursor {
+        if let Some(cursor) = params.cursor {
             ctx.set_paint(self.colors.accent_bg);
-
-            // let circle = Circle::new((x, y), 5.0);
-            // ctx.fill_path(&circle.to_path(0.1));
 
             ctx.set_stroke(Stroke::new(2.0).with_dashes(0.0, [8.0, 4.0]));
 
@@ -300,17 +290,22 @@ impl super::Plot {
 
             let mut dotted_paths = BezPath::with_capacity(20);
 
-            dotted_paths.push(PathEl::MoveTo(Point::new(x, 0.0)));
-            dotted_paths.push(PathEl::LineTo(Point::new(x, layout.plot_height)));
+            let selected = match params.hovered_point {
+                Some(point) => point.plot_point,
+                None => cursor,
+            };
 
-            dotted_paths.push(PathEl::MoveTo(Point::new(0.0, y)));
-            dotted_paths.push(PathEl::LineTo(Point::new(layout.plot_width, y)));
+            dotted_paths.push(PathEl::MoveTo(Point::new(selected.x, 0.0)));
+            dotted_paths.push(PathEl::LineTo(Point::new(selected.x, layout.plot_height)));
+
+            dotted_paths.push(PathEl::MoveTo(Point::new(0.0, selected.y)));
+            dotted_paths.push(PathEl::LineTo(Point::new(layout.plot_width, selected.y)));
 
             ctx.stroke_path(&dotted_paths);
         }
 
         // Main series
-        for (i, (_stat_type, data)) in series.iter().enumerate() {
+        for (i, (_stat_type, data)) in params.series.iter().enumerate() {
             ctx.set_paint(self.colors.data_color(i));
             ctx.set_stroke(Stroke::new(2.0));
 
@@ -378,6 +373,14 @@ impl super::Plot {
             axis_thickness,
             height - axis_thickness,
         ));
+
+        // Selected point
+        if let Some(point) = params.hovered_point {
+            ctx.set_paint(self.colors.data_color(point.series));
+
+            let circle = Circle::new(point.plot_point, 5.0);
+            ctx.fill_path(&circle.to_path(0.1));
+        }
 
         Ok(())
     }

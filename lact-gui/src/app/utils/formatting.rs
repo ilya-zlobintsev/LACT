@@ -3,7 +3,7 @@ use std::fmt;
 use i18n_embed_fl::fl;
 use lact_schema::{DeviceStats, TemperatureKey};
 
-use crate::I18N;
+use crate::{I18N, app::pages::graphs_page::stat::StatType};
 
 pub fn fmt_value_with_unit(value: impl fmt::Display, unit: &str) -> String {
     if unit.is_empty() {
@@ -135,6 +135,15 @@ fn fmt_timestamp_to_dt_with_tz(timestamp: jiff::Timestamp, tz: jiff::tz::TimeZon
     jiff::ZonedDateTime::new(timestamp, tz)
         .strftime("%H:%M:%S")
         .to_string()
+}
+
+pub fn fmt_stat(value: f64, stat: &StatType) -> String {
+    format!(
+        "{}: {value:.*}{}",
+        stat.display(),
+        stat.precision(),
+        stat.suffix()
+    )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

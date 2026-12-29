@@ -1,3 +1,4 @@
+use gtk::gdk;
 use vello_gpu::color::{AlphaColor, Srgb};
 
 const fn rgba_color(r: u8, g: u8, b: u8, a: f32) -> AlphaColor<Srgb> {
@@ -78,6 +79,8 @@ pub trait ColorExt {
     fn to_cairo_pattern(&self) -> cairo::SolidPattern;
 
     fn to_plotters(&self) -> plotters::style::RGBAColor;
+
+    fn to_gdk(&self) -> gdk::RGBA;
 }
 
 impl ColorExt for AlphaColor<Srgb> {
@@ -94,5 +97,10 @@ impl ColorExt for AlphaColor<Srgb> {
             (b * 255.0) as u8,
             a as f64,
         )
+    }
+
+    fn to_gdk(&self) -> gdk::RGBA {
+        let [r, g, b, a] = self.components;
+        gdk::RGBA::new(r, g, b, a)
     }
 }

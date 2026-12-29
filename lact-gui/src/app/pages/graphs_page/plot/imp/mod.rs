@@ -2,17 +2,20 @@ mod render;
 
 use std::{
     cell::{Cell, RefCell},
+    cmp,
     sync::{Arc, RwLock, mpsc},
     time::{Duration, Instant},
 };
 
 use super::layout::PlotLayout;
-use crate::app::pages::graphs_page::{
-    plot::colors::PlotColorScheme,
-    plots_bin::PlotsBin,
-    stat::{StatType, StatsData},
+use crate::app::{
+    pages::graphs_page::{
+        plot::{ColorExt, colors::PlotColorScheme, imp::render::RenderParams},
+        plots_bin::PlotsBin,
+        stat::{StatSeriesRef, StatType, StatsData},
+    },
+    utils::formatting::{self, fmt_stat},
 };
-use gtk::subclass::prelude::*;
 use gtk::{
     gdk::prelude::{SurfaceExt as _, TextureExt},
     glib::{
@@ -24,9 +27,15 @@ use gtk::{
     prelude::{NativeExt as _, SnapshotExt as _, WidgetExt as _},
     subclass::widget::WidgetImpl,
 };
+use gtk::{gsk, subclass::prelude::*};
 use itertools::Itertools;
+use jiff::Timestamp;
 use render::RenderBuffer;
 use tracing::trace;
+use vello_gpu::kurbo::Point;
+
+const CURSOR_SNAP_MARGIN: f64 = 10.0;
+const HOVERED_TEXT_MARGIN: f64 = 5.0;
 
 #[derive(Properties)]
 #[properties(wrapper_type = super::Plot)]
@@ -59,6 +68,7 @@ impl ObjectImpl for Plot {
 
         let obj = self.obj();
         obj.set_height_request(250);
+        obj.set_width_request(250);
         obj.set_hexpand(true);
         obj.set_vexpand(true);
 
@@ -133,11 +143,65 @@ impl WidgetImpl for Plot {
         )
         .expect("Could not plan");
 
+        let cursor = self
+            .cursor_pos
+            .borrow()
+            .map(|(x, y)| {
+                let x = x - layout.margins.left as f64;
+                let y = y - layout.margins.top as f64;
+
+                (x, y)
+            })
+            .filter(|(x, y)| {
+                *x > 0.0 && *x < layout.plot_width && *y > 0.0 && *y < layout.plot_height
+            })
+            .map(|(x, y)| vello_gpu::kurbo::Point::new(x, y));
+
+        let hovered_point = cursor.and_then(|cursor| {
+            let cursor_time =
+                layout.x_range.0 + layout.x_delta.mul_f64(cursor.x / layout.plot_width);
+
+            series
+                .iter()
+                .enumerate()
+                .flat_map(|(i, (_, data))| {
+                    let point = data.partition_point(|(ts, _value)| *ts < cursor_time);
+                    let layout = &layout;
+
+                    data.iter()
+                        .skip(point.saturating_sub(1))
+                        .take(2)
+                        .map(move |(ts, value)| {
+                            let point = layout.plot_coord(*ts, *value);
+
+                            HoveredPoint {
+                                timestamp: *ts,
+                                value: *value,
+                                series: i,
+                                plot_point: point,
+                            }
+                        })
+                })
+                .filter(|point| (point.plot_point.x - cursor.x).abs() < CURSOR_SNAP_MARGIN)
+                .min_by(|left, right| {
+                    left.plot_point
+                        .distance(cursor)
+                        .total_cmp(&right.plot_point.distance(cursor))
+                })
+        });
+
         let layout_time = started_at.elapsed();
         let started_at = Instant::now();
 
+        let params = RenderParams {
+            scale,
+            series: &series,
+            cursor,
+            hovered_point,
+        };
+
         let plot_texture = self
-            .render(&mut ctx, &layout, scale, &series)
+            .render(&mut ctx, &layout, params)
             .expect("Render error");
 
         let render_time = started_at.elapsed();
@@ -174,6 +238,10 @@ impl WidgetImpl for Plot {
             snapshot.restore();
         }
 
+        if let Some(hovered) = hovered_point {
+            self.draw_hovered_legend(snapshot, hovered, &series, &layout);
+        }
+
         let overlay_time = started_at.elapsed();
 
         trace!(
@@ -183,6 +251,76 @@ impl WidgetImpl for Plot {
             ?overlay_time,
             "plot render submitted"
         );
+    }
+}
+
+impl Plot {
+    fn draw_hovered_legend(
+        &self,
+        snapshot: &gtk::Snapshot,
+        hovered: HoveredPoint,
+        series: &[(&StatType, StatSeriesRef<'_>)],
+        layout: &PlotLayout,
+    ) {
+        let widget = self.obj();
+        let color = widget.color();
+
+        let ts_text =
+            widget.create_pango_layout(Some(&formatting::fmt_timestamp_to_dt(hovered.timestamp)));
+
+        let stat = series[hovered.series].0;
+        let value_text = widget.create_pango_layout(Some(&fmt_stat(hovered.value, stat)));
+
+        let text_width = cmp::max(ts_text.pixel_size().0, value_text.pixel_size().0) as f64;
+        let text_height = (ts_text.pixel_size().1 + value_text.pixel_size().1) as f64;
+
+        let outline_width = text_width + HOVERED_TEXT_MARGIN * 2.0;
+        let outline_height = text_height + HOVERED_TEXT_MARGIN * 2.0;
+
+        if outline_width > layout.plot_width || outline_height > layout.plot_height {
+            return;
+        }
+
+        let x = (hovered.plot_point.x + layout.margins.left as f64 - outline_width / 2.0).clamp(
+            layout.margins.left as f64,
+            layout.width as f64 - outline_width,
+        );
+
+        let mut y = hovered.plot_point.y + layout.margins.top as f64
+            - outline_height
+            - (HOVERED_TEXT_MARGIN * 2.0); // 2x margin for extra space above/below the point
+
+        if y < 0.0 {
+            y += outline_height + (HOVERED_TEXT_MARGIN * 4.0);
+        }
+
+        snapshot.save();
+
+        snapshot.translate(&gtk::graphene::Point::new(x as f32, y as f32));
+
+        let outline =
+            gtk::graphene::Rect::new(0.0, 0.0, outline_width as f32, outline_height as f32);
+
+        snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(outline, 6.0));
+
+        let bg_color = self.colors.background.with_alpha(0.9).to_gdk();
+        snapshot.append_color(&bg_color, &outline);
+        snapshot.pop();
+
+        snapshot.translate(&gtk::graphene::Point::new(
+            HOVERED_TEXT_MARGIN as f32,
+            HOVERED_TEXT_MARGIN as f32,
+        ));
+
+        snapshot.append_layout(&ts_text, &color);
+
+        snapshot.translate(&gtk::graphene::Point::new(
+            0.0,
+            ts_text.pixel_size().1 as f32,
+        ));
+        snapshot.append_layout(&value_text, &color);
+
+        snapshot.restore();
     }
 }
 
@@ -201,4 +339,12 @@ impl Default for Plot {
             time_period_seconds: Cell::new(60),
         }
     }
+}
+
+#[derive(Clone, Copy)]
+pub struct HoveredPoint {
+    timestamp: Timestamp,
+    series: usize,
+    value: f64,
+    plot_point: Point,
 }
