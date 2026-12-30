@@ -12,7 +12,7 @@ use crate::app::{
 use crate::{I18N, app::pages::graphs_page::plot::LegendLabel};
 use gtk::{
     gdk,
-    glib::types::StaticType,
+    glib::{types::StaticType, value::ToValue as _},
     prelude::{
         AdjustmentExt, BoxExt, ButtonExt, CheckButtonExt, ObjectExt, OrientableExt, PopoverExt,
         WidgetExt,
@@ -81,10 +81,6 @@ impl relm4::factory::FactoryComponent for PlotComponent {
                         set_colors: PlotColorScheme::current(),
 
                         set_stats: self.selected_stats(),
-
-                        // connect_frame_rendered[sender] => move || {
-                        //     sender.input(PlotComponentMsg::FrameRendered);
-                        // },
                     },
 
                     gtk::ScrolledWindow {
@@ -161,16 +157,16 @@ impl relm4::factory::FactoryComponent for PlotComponent {
                     #[watch]
                     set_actions: if self.edit_mode.value() { gdk::DragAction::MOVE } else { gdk::DragAction::empty() },
 
-                    // connect_prepare[plot, index, edit_mode = self.edit_mode.clone()] => move |drag_source, _, _| {
-                    //     if edit_mode.value() {
-                    //         if let Some(texture) = plot.imp().get_last_texture() {
-                    //             drag_source.set_icon(Some(&texture), 0, 0);
-                    //         }
-                    //         Some(gdk::ContentProvider::for_value(&DynamicIndexValue(index.clone()).to_value()))
-                    //     } else {
-                    //         None
-                    //     }
-                    // }
+                    connect_prepare[plot, index, edit_mode = self.edit_mode.clone()] => move |drag_source, _, _| {
+                        if edit_mode.value() {
+                            let paintable = gtk::WidgetPaintable::new(Some(&plot));
+                            drag_source.set_icon(Some(&paintable), 0, 0);
+
+                            Some(gdk::ContentProvider::for_value(&DynamicIndexValue(index.clone()).to_value()))
+                        } else {
+                            None
+                        }
+                    }
                 },
 
                 add_controller = gtk::DropTarget {
