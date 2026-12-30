@@ -1,3 +1,5 @@
+#[cfg(feature = "bench")]
+mod bench;
 mod render;
 
 use std::{
