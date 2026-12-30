@@ -573,11 +573,19 @@ impl IntelGpuController {
         match mode {
             0 => Some(FanControlMode::Static),
             1 => {
-                let curve: Option<FanCurveMap> = self.get_truncated_hwmon_fan_curve(gpu_config);
-                if curve?.len() == 1 {
-                    return Some(FanControlMode::Static);
+                let curve = self.get_truncated_hwmon_fan_curve(gpu_config)?;
+
+                // This can be either a curve or a static speed, check from the config
+                if curve.len() == 1 {
+                    let mode = gpu_config
+                        .filter(|config| config.fan_control_enabled)
+                        .and_then(|config| config.fan_control_settings.as_ref())
+                        .map_or(FanControlMode::Static, |settings| settings.mode);
+
+                    Some(mode)
+                } else {
+                    Some(FanControlMode::Curve)
                 }
-                Some(FanControlMode::Curve)
             }
             _ => None,
         }
@@ -1078,18 +1086,10 @@ impl GpuController for IntelGpuController {
     }
 }
 
-/// Truncates the given fan curve into a more readable curve.
+/// Truncates the given hwmon fan curve into a more readable curve.
 ///
-/// If the hwmon has 2 effective points
-/// - and they are the same speed and 1C and 2C, we return only the first point;
-/// - and they are the same speed, 1C from each other, the user specified only one point and that
-///   point matches the first point of hwmon, then we return only the first point.
-///   Examples:
-///     <ul>
-///         <li>hwmon curve: (10, 0.2) (11, 0.2); user curve: (10, 0.2); output: (10, 0.2)</li>
-///         <li>hwmon curve: (20, 0.3) (21, 0.3); user curve: (20, 0.3); output: (20, 0.3)</li>
-///         <li>hwmon curve: (30, 0.4) (31, 0.5); user curve: (30, 0.4); output: (30, 0.3) (31, 0.5)</li>
-///     </ul>
+/// - If the hwmon has 2 effective points, and they are the same speed and 1C and 2C, we return only the first point
+/// - Otherwise, truncates the curve to the number of points that are set in the config (without the padded one)
 ///
 /// We also remove disabled points (points that the speed and temperature are both 0).
 ///
@@ -1106,34 +1106,22 @@ fn truncate_effective_curve(
     mut all_points: Vec<(i32, f32)>,
     gpu_config: Option<&GpuConfig>,
 ) -> Vec<(i32, f32)> {
-    if let Some(first) = all_points.first()
-        && let Some(second) = all_points.get(1)
-        && let Some(third) = all_points.get(2)
-        && first.0 == 1
-        && second.0 == 2
-        && first.1 == second.1
-        && third.0 == 0
-        && third.1 == 0.0
+    if let [(1, first), (2, second), (0, 0.0), ..] = all_points.as_slice()
+        && *first == *second
     {
-        return vec![*first];
+        return vec![all_points[0]];
     }
 
     all_points = truncate_disabled_curve_points(all_points);
 
-    if let Some(first) = all_points.first()
-        && let Some(second) = all_points.get(1)
-        && all_points.get(2).is_none() //only 2 points
-        && let Some(config) = gpu_config
-        && let Some(fan_settings) = &config.fan_control_settings
-        && let Some(user_curve) = &fan_settings.curve
-        && let Some(first_user) = user_curve.0.get(&first.0) //if the user does not have that temp, then the config is out of sync
-        && !user_curve.0.contains_key(&second.0) //user configured only 1 point
-        && second.0 - first.0 == 1 //same temp in practice
-        && first.1 == second.1 //same speed
-        && (*first_user - first.1).abs() <= 0.01
-    //the hwmon pwm and the user speed is the same
-    {
-        return vec![*first];
+    let user_curve = gpu_config
+        .filter(|config| config.fan_control_enabled)
+        .and_then(|config| config.fan_control_settings.as_ref())
+        .filter(|settings| settings.mode == FanControlMode::Curve)
+        .and_then(|settings| settings.curve.as_ref());
+
+    if let Some(user_curve) = user_curve {
+        all_points.truncate(user_curve.0.len());
     }
 
     all_points
