@@ -339,9 +339,11 @@ mod tests {
 
     #[test]
     fn fmt_timestamp_to_dt_formats_time() {
-        let timestamp_ms = 0;
         assert_eq!(
-            fmt_timestamp_to_dt_with_tz(&timestamp_ms, jiff::tz::TimeZone::UTC),
+            fmt_timestamp_to_dt_with_tz(
+                jiff::Timestamp::new(0, 0).unwrap(),
+                jiff::tz::TimeZone::UTC
+            ),
             "00:00:00"
         );
     }
