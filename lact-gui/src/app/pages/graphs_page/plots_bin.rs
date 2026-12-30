@@ -9,6 +9,7 @@ use gtk::{
 };
 use relm4::{ContainerChild, RelmSetChildExt};
 use std::sync::Arc;
+use tracing::info;
 use wgpu::{
     Instance, InstanceDescriptor, RequestAdapterOptions, wgc::api::Vulkan, wgt::DeviceDescriptor,
 };
@@ -170,6 +171,12 @@ impl PlotContext {
         if gtk_modifiers.is_empty() {
             return Err(anyhow!("No shared gtk/vulkan modifiers found"));
         }
+
+        info!(
+            device = adapter.get_info().name,
+            ?vk_modifiers,
+            "plot renderer initialized"
+        );
 
         Ok(Self {
             device,
