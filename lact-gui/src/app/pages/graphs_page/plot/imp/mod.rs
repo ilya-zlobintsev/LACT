@@ -42,7 +42,7 @@ const HOVERED_TEXT_MARGIN: f64 = 5.0;
 pub struct Plot {
     pub(super) data: RefCell<Arc<RwLock<StatsData>>>,
     pub(super) stats: RefCell<Vec<StatType>>,
-    pub(super) colors: PlotColorScheme,
+    pub(super) colors: RefCell<PlotColorScheme>,
 
     buffer_rx: mpsc::Receiver<RenderBuffer>,
     buffer_tx: mpsc::SyncSender<RenderBuffer>,
@@ -264,6 +264,7 @@ impl Plot {
     ) {
         let widget = self.obj();
         let color = widget.color();
+        let colors = self.colors.borrow();
 
         let ts_text =
             widget.create_pango_layout(Some(&formatting::fmt_timestamp_to_dt(hovered.timestamp)));
@@ -303,7 +304,7 @@ impl Plot {
 
         snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(outline, 6.0));
 
-        let bg_color = self.colors.background.with_alpha(0.9).to_gdk();
+        let bg_color = colors.background.with_alpha(0.9).to_gdk();
         snapshot.append_color(&bg_color, &outline);
         snapshot.pop();
 
@@ -331,7 +332,7 @@ impl Default for Plot {
         Self {
             buffer_tx,
             buffer_rx,
-            colors: PlotColorScheme::current(),
+            colors: RefCell::new(PlotColorScheme::current()),
             data: RefCell::new(Arc::default()),
             cursor_pos: RefCell::new(None),
             scene: RefCell::new(vello_gpu::Scene::new(0, 0)),

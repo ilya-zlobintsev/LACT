@@ -29,8 +29,12 @@ impl Plot {
         self.imp().stats.replace(stats);
     }
 
-    pub fn colors(&self) -> &PlotColorScheme {
-        &self.imp().colors
+    pub fn colors(&self) -> PlotColorScheme {
+        *self.imp().colors.borrow()
+    }
+
+    pub fn set_colors(&self, colors: PlotColorScheme) {
+        self.imp().colors.replace(colors);
     }
 }
 

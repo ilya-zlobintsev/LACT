@@ -5,7 +5,10 @@ use super::{
     plot::Plot,
     stat::{StatType, StatsData},
 };
-use crate::app::utils::{dnd::DynamicIndexValue, formatting::fmt_stat};
+use crate::app::{
+    pages::graphs_page::plot::PlotColorScheme,
+    utils::{dnd::DynamicIndexValue, formatting::fmt_stat},
+};
 use crate::{I18N, app::pages::graphs_page::plot::LegendLabel};
 use gtk::{
     gdk,
@@ -74,6 +77,8 @@ impl relm4::factory::FactoryComponent for PlotComponent {
                         set_cursor: self.get_cursor().as_ref(),
                         #[watch]
                         set_time_period_seconds: self.time_period.value() as i64,
+                        #[watch]
+                        set_colors: PlotColorScheme::current(),
                         // add_binding: (&self.print_extra_info, "print-extra-info"),
 
                         set_stats: self.selected_stats(),

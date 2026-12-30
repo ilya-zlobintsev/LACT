@@ -264,11 +264,13 @@ impl super::Plot {
     ) -> anyhow::Result<()> {
         let width = width as f64 / params.scale;
         let height = height as f64 / params.scale;
+        let colors = self.colors.borrow();
+
         ctx.set_transform(Affine::scale(params.scale));
 
         // Grid
 
-        ctx.set_paint(self.colors.border_secondary);
+        ctx.set_paint(colors.border_secondary);
 
         for (x_label, _) in &layout.x_labels {
             let x = layout.plot_coord(*x_label, 0.0).x;
@@ -282,11 +284,11 @@ impl super::Plot {
 
         // Hover cross
         if let Some(cursor) = params.cursor {
-            ctx.set_paint(self.colors.accent_bg);
+            ctx.set_paint(colors.accent_bg);
 
             ctx.set_stroke(Stroke::new(2.0).with_dashes(0.0, [8.0, 4.0]));
 
-            ctx.set_paint(self.colors.border_secondary.with_alpha(0.25));
+            ctx.set_paint(colors.border_secondary.with_alpha(0.25));
 
             let mut dotted_paths = BezPath::with_capacity(20);
 
@@ -306,7 +308,7 @@ impl super::Plot {
 
         // Main series
         for (i, (_stat_type, data)) in params.series.iter().enumerate() {
-            ctx.set_paint(self.colors.data_color(i));
+            ctx.set_paint(colors.data_color(i));
             ctx.set_stroke(Stroke::new(2.0));
 
             let mut path = BezPath::with_capacity(data.len());
@@ -361,7 +363,7 @@ impl super::Plot {
         }
 
         let axis_thickness = 3.0;
-        ctx.set_paint(self.colors.border);
+        ctx.set_paint(colors.border);
 
         // X axis
         ctx.fill_rect(&Rect::new(0.0, height - axis_thickness, width, height));
@@ -376,7 +378,7 @@ impl super::Plot {
 
         // Selected point
         if let Some(point) = params.hovered_point {
-            ctx.set_paint(self.colors.data_color(point.series));
+            ctx.set_paint(colors.data_color(point.series));
 
             let circle = Circle::new(point.plot_point, 5.0);
             ctx.fill_path(&circle.to_path(0.1));

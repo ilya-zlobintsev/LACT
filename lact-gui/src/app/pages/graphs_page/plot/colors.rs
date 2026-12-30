@@ -9,7 +9,7 @@ const fn rgb_color(r: u8, g: u8, b: u8) -> AlphaColor<Srgb> {
     AlphaColor::from_rgb8(r, g, b)
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct PlotColorScheme {
     pub background: AlphaColor<Srgb>,
     pub text: AlphaColor<Srgb>,
