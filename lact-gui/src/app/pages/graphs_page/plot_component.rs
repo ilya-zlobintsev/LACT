@@ -79,7 +79,6 @@ impl relm4::factory::FactoryComponent for PlotComponent {
                         set_time_period_seconds: self.time_period.value() as i64,
                         #[watch]
                         set_colors: PlotColorScheme::current(),
-                        // add_binding: (&self.print_extra_info, "print-extra-info"),
 
                         set_stats: self.selected_stats(),
 
@@ -288,8 +287,22 @@ impl PlotComponent {
             .enumerate()
             .filter_map(|(i, (stat, data))| {
                 let value = data.last()?.1;
+
+                let (peak, avg) = if self.print_extra_info.value() {
+                    let peak = data
+                        .iter()
+                        .map(|(_, value)| *value)
+                        .reduce(f64::max)
+                        .unwrap_or_default();
+                    let avg = data.iter().map(|(_, value)| *value).sum::<f64>() / data.len() as f64;
+
+                    (Some(peak), Some(avg))
+                } else {
+                    (None, None)
+                };
+
                 Some(LegendLabel {
-                    text: fmt_stat(value, stat).into(),
+                    text: fmt_stat(value, stat, peak, avg).into(),
                     color: widgets.plot.colors().data_color(i),
                 })
             })

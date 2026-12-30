@@ -1,7 +1,6 @@
-use std::fmt;
-
 use i18n_embed_fl::fl;
 use lact_schema::{DeviceStats, TemperatureKey};
+use std::fmt::{self, Write as _};
 
 use crate::{I18N, app::pages::graphs_page::stat::StatType};
 
@@ -137,13 +136,23 @@ fn fmt_timestamp_to_dt_with_tz(timestamp: jiff::Timestamp, tz: jiff::tz::TimeZon
         .to_string()
 }
 
-pub fn fmt_stat(value: f64, stat: &StatType) -> String {
-    format!(
-        "{}: {value:.*}{}",
-        stat.display(),
-        stat.precision(),
-        stat.suffix()
-    )
+pub fn fmt_stat(value: f64, stat: &StatType, peak: Option<f64>, avg: Option<f64>) -> String {
+    let suffix = stat.suffix();
+    let precision = stat.precision();
+
+    let mut label = format!("{}: {value:.*}{suffix}", stat.display(), precision);
+
+    if let Some(peak) = peak
+        && stat.show_peak()
+    {
+        write!(label, ", Peak {peak:.*}{suffix}", precision).unwrap();
+    }
+
+    if let Some(avg) = avg {
+        write!(label, ", Avg {avg:.*}{suffix}", precision).unwrap();
+    }
+
+    label
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -363,6 +372,22 @@ mod tests {
         assert_eq!(
             fmt_human_bytes(94_371_840, Some(ByteUnit::Gibibyte)),
             "0.1 GiB"
+        );
+    }
+
+    #[test]
+    fn fmt_stat_text() {
+        assert_eq!(
+            "GPU Usage: 50%",
+            fmt_stat(50.0, &StatType::GpuUsage, None, None)
+        );
+        assert_eq!(
+            "Clockspeed (GPU): 200 MHz",
+            fmt_stat(200.0, &StatType::Clockspeed("GPU".to_owned()), None, None)
+        );
+        assert_eq!(
+            "Power Draw: 200.0 W, Peak 150.0 W, Avg 300.0 W",
+            fmt_stat(200.0, &StatType::PowerCurrent, Some(150.0), Some(300.0))
         );
     }
 }

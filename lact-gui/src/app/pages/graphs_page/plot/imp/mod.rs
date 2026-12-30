@@ -274,7 +274,8 @@ impl Plot {
             widget.create_pango_layout(Some(&formatting::fmt_timestamp_to_dt(hovered.timestamp)));
 
         let stat = series[hovered.series].0;
-        let value_text = widget.create_pango_layout(Some(&fmt_stat(hovered.value, stat)));
+        let value_text =
+            widget.create_pango_layout(Some(&fmt_stat(hovered.value, stat, None, None)));
 
         let text_width = cmp::max(ts_text.pixel_size().0, value_text.pixel_size().0) as f64;
         let text_height = (ts_text.pixel_size().1 + value_text.pixel_size().1) as f64;
