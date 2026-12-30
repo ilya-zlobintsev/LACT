@@ -102,7 +102,11 @@ impl WidgetImpl for Plot {
             .ancestor(PlotsBin::static_type())
             .and_downcast::<PlotsBin>()
             .expect("Must be inside a PlotsBin");
-        let mut ctx = plots_bin.ctx();
+
+        let mut ctx_result = plots_bin.ctx();
+        let Some(ctx) = ctx_result.as_mut() else {
+            return;
+        };
 
         let width = self.obj().width() as u32;
         let height = self.obj().height() as u32;
@@ -202,9 +206,7 @@ impl WidgetImpl for Plot {
             hovered_point,
         };
 
-        let plot_texture = self
-            .render(&mut ctx, &layout, params)
-            .expect("Render error");
+        let plot_texture = self.render(ctx, &layout, params).expect("Render error");
 
         let render_time = started_at.elapsed();
         let started_at = Instant::now();

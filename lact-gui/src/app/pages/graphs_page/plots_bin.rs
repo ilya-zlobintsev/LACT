@@ -1,5 +1,5 @@
 use adw::prelude::BinExt;
-use anyhow::Context as _;
+use anyhow::{Context as _, anyhow};
 use ash::vk;
 use glib::Object;
 use gtk::{
@@ -8,10 +8,12 @@ use gtk::{
     prelude::WidgetExt,
 };
 use relm4::{ContainerChild, RelmSetChildExt};
-use std::cell::RefCell;
+use std::sync::Arc;
 use wgpu::{
     Instance, InstanceDescriptor, RequestAdapterOptions, wgc::api::Vulkan, wgt::DeviceDescriptor,
 };
+
+use crate::app::{APP_BROKER, msg::AppMsg};
 
 pub const VK_FORMAT: vk::Format = vk::Format::B8G8R8A8_UNORM;
 pub const FOURCC_FORMAT: u32 = u32::from_le_bytes(*b"AR24");
@@ -36,18 +38,21 @@ impl PlotsBin {
             }
         }
 
-        let ctx = relm4::tokio::runtime::Handle::current().block_on(PlotContext::new(modifiers))?;
-        obj.imp().ctx.set(RefCell::new(ctx)).unwrap();
+        let ctx = relm4::tokio::runtime::Handle::current()
+            .block_on(PlotContext::new(modifiers))
+            .map_err(|err| {
+                APP_BROKER.send(AppMsg::Error(Arc::new(
+                    err.context("Plots rendering error"),
+                )))
+            })
+            .ok();
+        let _ = obj.imp().ctx.replace(ctx);
 
         Ok(obj)
     }
 
-    pub fn ctx(&self) -> std::cell::RefMut<'_, PlotContext> {
-        self.imp()
-            .ctx
-            .get()
-            .expect("Must be intiailized")
-            .borrow_mut()
+    pub fn ctx(&self) -> std::cell::RefMut<'_, Option<PlotContext>> {
+        self.imp().ctx.borrow_mut()
     }
 }
 
@@ -69,15 +74,19 @@ mod imp {
     use super::PlotContext;
     use adw::subclass::prelude::*;
     use gtk::glib;
-    use std::{
-        cell::{OnceCell, RefCell},
-        time::Instant,
-    };
+    use std::{cell::RefCell, time::Instant};
     use tracing::trace;
 
-    #[derive(Default)]
     pub struct PlotsBin {
-        pub(super) ctx: OnceCell<RefCell<PlotContext>>,
+        pub(super) ctx: RefCell<Option<PlotContext>>,
+    }
+
+    impl Default for PlotsBin {
+        fn default() -> Self {
+            Self {
+                ctx: RefCell::new(None),
+            }
+        }
     }
 
     #[glib::object_subclass]
@@ -93,13 +102,13 @@ mod imp {
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             self.parent_snapshot(snapshot);
 
-            let ctx = self.ctx.get().expect("Must be set").borrow_mut();
-
-            let started_at = Instant::now();
-            ctx.device
-                .poll(wgpu::PollType::wait_indefinitely())
-                .unwrap();
-            trace!(elapsed = ?started_at.elapsed(), "GPU plots poll finished");
+            if let Some(ctx) = self.ctx.borrow_mut().as_mut() {
+                let started_at = Instant::now();
+                ctx.device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .unwrap();
+                trace!(elapsed = ?started_at.elapsed(), "GPU plots poll finished");
+            }
         }
     }
 
@@ -157,6 +166,10 @@ impl PlotContext {
             vulkan_modifiers(instance, physical_device)
         };
         gtk_modifiers.retain(|modifier| vk_modifiers.contains(modifier));
+
+        if gtk_modifiers.is_empty() {
+            return Err(anyhow!("No shared gtk/vulkan modifiers found"));
+        }
 
         Ok(Self {
             device,
