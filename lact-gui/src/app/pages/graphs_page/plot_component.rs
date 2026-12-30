@@ -81,6 +81,9 @@ impl relm4::factory::FactoryComponent for PlotComponent {
                         set_colors: PlotColorScheme::current(),
 
                         set_stats: self.selected_stats(),
+
+                        #[watch]
+                        set_sensitive: !self.edit_mode.value(),
                     },
 
                     gtk::ScrolledWindow {
