@@ -29,6 +29,7 @@ use std::{
     fmt::{self, Display},
     fs,
     io::{BufRead, BufReader, ErrorKind},
+    num::NonZeroU8,
     path::{Path, PathBuf},
     str::FromStr,
     time::Instant,
@@ -614,20 +615,27 @@ impl IntelGpuController {
         }
 
         for (point, (temperature, speed)) in curve.0.iter().enumerate() {
-            self.set_hwmon_fan_curve_point((point + 1) as u8, *temperature, *speed, fans)?;
+            let point = NonZeroU8::new((point + 1) as u8).expect("Always positive");
+            let temperature = u32::try_from(*temperature).context("Temp must be positive")?;
+            self.set_hwmon_fan_curve_point(point, temperature, *speed, fans)?;
         }
 
-        let last_point: Option<(&i32, &f32)> = curve.0.iter().last();
+        if curve.0.len() == 1 {
+            let last_point = curve.0.iter().next().unwrap();
+            let temperature = u32::try_from(*last_point.0).context("Temp must be positive")?;
 
-        if let Some(last_point) = last_point
-            && curve.0.len() < 2
-        {
             // the xe driver needs at least 2 points
-            self.set_hwmon_fan_curve_point(2, (*last_point.0) + 1, *last_point.1, fans)?;
-            self.set_hwmon_fan_curve_point(3, 0, 0.0, fans)?;
+            self.set_hwmon_fan_curve_point(
+                2.try_into().unwrap(),
+                temperature + 1,
+                *last_point.1,
+                fans,
+            )?;
+            self.set_hwmon_fan_curve_point(3.try_into().unwrap(), 0, 0.0, fans)?;
         } else if (curve.0.len() as u8) < self.get_hwmon_controllable_points_amount() {
             // setting a point's speed and temperature to 0 disables all points after that
-            self.set_hwmon_fan_curve_point((curve.0.len() + 1) as u8, 0, 0.0, fans)?;
+            let point = NonZeroU8::new(curve.0.len() as u8 + 1).expect("Always positive");
+            self.set_hwmon_fan_curve_point(point, 0, 0.0, fans)?;
         }
 
         Ok(())
@@ -643,22 +651,16 @@ impl IntelGpuController {
     #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
     fn set_hwmon_fan_curve_point(
         &self,
-        point: u8,
-        temperature: i32,
+        point: NonZeroU8,
+        temperature: u32,
         speed: f32,
         fans: u8,
     ) -> Result<(), Error> {
-        if point < 1 {
-            bail!("The point must be higher than 0");
-        }
-        if temperature < 0 {
-            bail!("The temperature can not be negative");
-        }
         if speed < 0.0 {
             bail!("The speed can not be negative");
         }
 
-        let temp: u32 = (temperature * 1000) as u32;
+        let temp: u32 = temperature * 1000;
         let pwm: u8 = (speed * 255.0) as u8;
 
         for fan_index in 1..=fans {
