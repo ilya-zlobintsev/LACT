@@ -518,12 +518,6 @@ impl IntelGpuController {
         self.count_hwmon_files("pwm1_", "_pwm") as u8
     }
 
-    // if we need the exact fan curve in the future
-    /* fn get_hwmon_fan_curve(&self) -> Option<FanCurveMap> {
-        let points: Vec<(i32, f32)> = self.get_hwmon_fan_curve_points()?;
-        Some(points.into_iter().collect())
-    } */
-
     fn get_hwmon_fan_curve_points(&self) -> Option<Vec<(i32, f32)>> {
         let amount: u8 = self.get_hwmon_controllable_points_amount();
 
@@ -540,16 +534,12 @@ impl IntelGpuController {
             #[allow(clippy::cast_precision_loss)]
             let pwm: f32 = self
                 .read_hwmon_file(&[&*pwm_file], false)
-                .map(|value: u64| value as f32)
-                .context("Could not read the curve")
-                .unwrap();
+                .map(|value: u64| value as f32)?;
 
             #[allow(clippy::cast_possible_truncation)]
             let temp: i32 = self
                 .read_hwmon_file(&[&*temp_file], false)
-                .map(|value: u64| value as i32)
-                .context("Could not read the curve")
-                .unwrap();
+                .map(|value: u64| value as i32)?;
 
             points.push((temp / 1000, pwm / 255.0));
         }
