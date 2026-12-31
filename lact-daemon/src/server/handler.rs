@@ -33,7 +33,6 @@ use lact_schema::{
     default_fan_curve,
     request::{ClockspeedType, ConfirmCommand, ProfileBase, SetClocksCommand},
 };
-use libdrm_amdgpu_sys::LibDrmAmdgpu;
 use libflate::gzip;
 use nix::libc;
 use pciid_parser::Database;
@@ -1426,24 +1425,6 @@ pub(crate) fn read_pci_db() -> Database {
         }
     })
 }
-
-pub(crate) static AMD_DRM: LazyLock<Option<LibDrmAmdgpu>> = LazyLock::new(|| {
-    // SAFETY: We use global LazyLock to make sure it's safe.
-    #[allow(unused_unsafe)]
-    // Loading of shared libaries is unsafe
-    // https://github.com/Umio-Yasuno/libdrm-amdgpu-sys-rs/issues/12
-    // https://docs.rs/libloading/0.8.8/libloading/struct.Library.html#method.new
-    match unsafe { LibDrmAmdgpu::new() } {
-        Ok(drm) => {
-            info!("AMDGPU DRM initialized");
-            Some(drm)
-        }
-        Err(err) => {
-            error!("failed to initialize AMDGPU DRM: {err}, some functionality will be missing");
-            None
-        }
-    }
-});
 
 pub(crate) static INTEL_DRM: LazyLock<Option<IntelDrm>> = LazyLock::new(|| {
     // SAFETY: We use global LazyLock to make sure it's safe.

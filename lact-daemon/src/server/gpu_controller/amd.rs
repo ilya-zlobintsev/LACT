@@ -33,7 +33,7 @@ use lact_schema::{
 #[cfg(feature = "display-info")]
 use lact_schema::{DisplayConnector, DisplaysInfo};
 use libdrm_amdgpu_sys::AMDGPU::{GpuMetrics, MetricsInfo, ThrottlerBit, ThrottlerType};
-use libdrm_amdgpu_sys::{LibDrmAmdgpu, PCI};
+use libdrm_amdgpu_sys::PCI;
 use std::{
     cell::RefCell,
     cmp,
@@ -76,10 +76,7 @@ pub struct AmdGpuController {
 
 impl AmdGpuController {
     #[allow(unused_variables)]
-    pub fn new_from_path(
-        common: CommonControllerInfo,
-        libdrm_amdgpu: Option<&'static LibDrmAmdgpu>,
-    ) -> anyhow::Result<Self> {
+    pub fn new_from_path(common: CommonControllerInfo) -> anyhow::Result<Self> {
         let handle = GpuHandle::new_from_path(common.sysfs_path.clone())
             .map_err(|error| anyhow!("failed to initialize gpu handle: {error}"))?;
 
@@ -90,12 +87,9 @@ impl AmdGpuController {
                 break 'drm Some(Box::new(mock) as Box<dyn DrmProvider>);
             }
 
-            if let Some(libdrm_amdgpu) = libdrm_amdgpu
-                && handle.get_driver() == "amdgpu"
-                && !cfg!(test)
-            {
-                let handle = AmdGpuDrmProvider::new(&common, libdrm_amdgpu)
-                    .context("Could not get AMD DRM handle")?;
+            if handle.get_driver() == "amdgpu" && !cfg!(test) {
+                let handle =
+                    AmdGpuDrmProvider::new(&common).context("Could not get AMD DRM handle")?;
                 Some(Box::new(handle))
             } else {
                 None

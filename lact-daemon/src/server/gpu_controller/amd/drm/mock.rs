@@ -2,6 +2,7 @@ use super::DrmProvider;
 use crate::server::{gpu_controller::read_mock_snapshot, handler::SnapshotDeviceInfo};
 use lact_schema::{AmdUmaCarveout, DeviceType, DrmInfo};
 use libdrm_amdgpu_sys::AMDGPU::VBIOS::VbiosInfo;
+use nix::errno::Errno;
 use std::path::Path;
 
 pub struct MockDrmProvider {
@@ -34,20 +35,28 @@ impl DrmProvider for MockDrmProvider {
         Some(DeviceType::Dedicated)
     }
 
-    fn get_gtt_size(&self) -> Result<u64, i32> {
-        self.snapshot.stats.vram.gtt_total_usable.ok_or(-1)
+    fn get_gtt_size(&self) -> Result<u64, Errno> {
+        self.snapshot
+            .stats
+            .vram
+            .gtt_total_usable
+            .ok_or(Errno::EPERM)
     }
 
-    fn get_gtt_used(&self) -> Result<u64, i32> {
-        self.snapshot.stats.vram.gtt_used.ok_or(-1)
+    fn get_gtt_used(&self) -> Result<u64, Errno> {
+        self.snapshot.stats.vram.gtt_used.ok_or(Errno::EPERM)
     }
 
-    fn get_vram_clock(&self) -> Result<u64, i32> {
-        self.snapshot.stats.clockspeed.vram_clockspeed.ok_or(-1)
+    fn get_vram_clock(&self) -> Result<u64, Errno> {
+        self.snapshot
+            .stats
+            .clockspeed
+            .vram_clockspeed
+            .ok_or(Errno::EPERM)
     }
 
-    fn get_vbios_info(&self) -> Result<VbiosInfo, i32> {
-        Err(-1)
+    fn get_vbios_info(&self) -> Result<VbiosInfo, Errno> {
+        Err(Errno::EPERM)
     }
 
     fn get_device_name(&self) -> Option<String> {
