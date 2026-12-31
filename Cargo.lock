@@ -1791,12 +1791,12 @@ dependencies = [
 
 [[package]]
 name = "libdrm_amdgpu_sys"
-version = "0.9.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1906d62e4f68e367feddc504e3171e649c4015c4a88a0bfbde29e317d9c2bd8f"
+checksum = "109e9b50b08d0d420cd25975d58bc434c388e3ed49fa5245c87df0f2b191767f"
 dependencies = [
  "libc",
- "libloading 0.8.9",
+ "nix",
 ]
 
 [[package]]
