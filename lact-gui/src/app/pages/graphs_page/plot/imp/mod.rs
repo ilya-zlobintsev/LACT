@@ -161,6 +161,7 @@ impl WidgetImpl for Plot {
             series
                 .iter()
                 .enumerate()
+                .rev()
                 .flat_map(|(i, (_, data))| {
                     let point = data.partition_point(|(ts, _value)| *ts < cursor_time);
                     let layout = &layout;
