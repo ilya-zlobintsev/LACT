@@ -19,6 +19,7 @@ use gtk::{
     },
 };
 use i18n_embed_fl::fl;
+use itertools::Itertools as _;
 use legend_entry::{LegendEntry, LegendEntryMsg};
 use relm4::{
     RelmObjectExt, RelmWidgetExt,
@@ -277,11 +278,12 @@ impl relm4::factory::Position<GridPosition, DynamicIndex> for PlotComponent {
 impl PlotComponent {
     fn update_legend(&mut self, widgets: &PlotComponentWidgets) {
         let data = self.data.read().unwrap();
+        let colors = widgets.plot.colors();
 
         let selected_stats = self.selected_stats();
         let series = data.get_series(&selected_stats);
 
-        let labels = series
+        let mut labels = series
             .into_iter()
             .enumerate()
             .filter_map(|(i, (stat, data))| {
@@ -302,10 +304,23 @@ impl PlotComponent {
 
                 Some(LegendLabel {
                     text: fmt_stat(value, stat, peak, avg).into(),
-                    color: widgets.plot.colors().data_color(i),
+                    color: colors.data_color(i),
                 })
             })
             .collect::<Vec<LegendLabel>>();
+
+        if let Some(section) = data.throttling_sections().last() {
+            let text: Arc<str> = if section.end.is_some() {
+                "Throttling: None".into()
+            } else {
+                format!("Throttling: {}", section.reasons.iter().join(",")).into()
+            };
+
+            labels.push(LegendLabel {
+                text,
+                color: colors.throttling,
+            })
+        }
 
         let mut legend = self.legend.guard();
 

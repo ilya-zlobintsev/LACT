@@ -14,7 +14,7 @@ use crate::app::{
     pages::graphs_page::{
         plot::{ColorExt, colors::PlotColorScheme, imp::render::RenderParams},
         plots_bin::PlotsBin,
-        stat::{StatSeriesRef, StatType, StatsData},
+        stat::{StatSeriesRef, StatType, StatsData, ThrottlingSection},
     },
     utils::formatting::{self, fmt_stat},
 };
@@ -202,6 +202,7 @@ impl WidgetImpl for Plot {
         let params = RenderParams {
             scale,
             series: &series,
+            throttling: data.throttling_sections(),
             cursor,
             hovered_point,
         };
@@ -243,7 +244,13 @@ impl WidgetImpl for Plot {
         }
 
         if let Some(hovered) = hovered_point {
-            self.draw_hovered_legend(snapshot, hovered, &series, &layout);
+            self.draw_hovered_legend(
+                snapshot,
+                hovered,
+                &series,
+                data.throttling_sections(),
+                &layout,
+            );
         }
 
         let overlay_time = started_at.elapsed();
@@ -264,6 +271,7 @@ impl Plot {
         snapshot: &gtk::Snapshot,
         hovered: HoveredPoint,
         series: &[(&StatType, StatSeriesRef<'_>)],
+        throttling: &[ThrottlingSection],
         layout: &PlotLayout,
     ) {
         let widget = self.obj();
@@ -277,8 +285,27 @@ impl Plot {
         let value_text =
             widget.create_pango_layout(Some(&fmt_stat(hovered.value, stat, None, None)));
 
-        let text_width = cmp::max(ts_text.pixel_size().0, value_text.pixel_size().0) as f64;
-        let text_height = (ts_text.pixel_size().1 + value_text.pixel_size().1) as f64;
+        let throttling_text = throttling
+            .iter()
+            .find(|section| {
+                section.start <= hovered.timestamp
+                    && section.end.is_none_or(|end| end > hovered.timestamp)
+            })
+            .map(|section| {
+                widget.create_pango_layout(Some(&format!(
+                    "Throttling: {}",
+                    section.reasons.iter().join(",")
+                )))
+            });
+
+        let mut text_height = (ts_text.pixel_size().1 + value_text.pixel_size().1) as f64;
+        let mut text_width = cmp::max(ts_text.pixel_size().0, value_text.pixel_size().0) as f64;
+
+        if let Some(throttling_text) = &throttling_text {
+            let size = throttling_text.pixel_size();
+            text_width = text_width.max(size.0 as f64);
+            text_height += size.1 as f64;
+        }
 
         let outline_width = text_width + HOVERED_TEXT_MARGIN * 2.0;
         let outline_height = text_height + HOVERED_TEXT_MARGIN * 2.0;
@@ -325,6 +352,14 @@ impl Plot {
             ts_text.pixel_size().1 as f32,
         ));
         snapshot.append_layout(&value_text, &color);
+
+        if let Some(throttle_text) = throttling_text {
+            snapshot.translate(&gtk::graphene::Point::new(
+                0.0,
+                value_text.pixel_size().1 as f32,
+            ));
+            snapshot.append_layout(&throttle_text, &color);
+        }
 
         snapshot.restore();
     }

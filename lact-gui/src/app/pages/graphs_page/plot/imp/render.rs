@@ -1,7 +1,7 @@
 use crate::app::pages::graphs_page::{
     plot::{imp::HoveredPoint, layout::PlotLayout},
     plots_bin::{FOURCC_FORMAT, PlotContext, VK_FORMAT},
-    stat::{StatSeriesRef, StatType},
+    stat::{StatSeriesRef, StatType, ThrottlingSection},
 };
 use anyhow::{Context, anyhow};
 use ash::{ext::image_drm_format_modifier, khr::external_memory_fd, vk};
@@ -24,6 +24,7 @@ pub struct RenderBuffer {
 pub struct RenderParams<'a> {
     pub scale: f64,
     pub series: &'a [(&'a StatType, StatSeriesRef<'a>)],
+    pub throttling: &'a [ThrottlingSection],
     pub cursor: Option<Point>,
     pub hovered_point: Option<HoveredPoint>,
 }
@@ -304,6 +305,19 @@ impl super::Plot {
             dotted_paths.push(PathEl::LineTo(Point::new(layout.plot_width, selected.y)));
 
             ctx.stroke_path(&dotted_paths);
+        }
+
+        // Throttling
+        ctx.set_paint(colors.throttling.with_alpha(0.25));
+
+        for section in params.throttling {
+            let start_x = layout.plot_coord(section.start, 0.0).x;
+            let end_x = section
+                .end
+                .map(|end| layout.plot_coord(end, 0.0).x)
+                .unwrap_or(layout.plot_width);
+
+            ctx.fill_rect(&Rect::new(start_x, 0.0, end_x, layout.plot_height));
         }
 
         // Main series

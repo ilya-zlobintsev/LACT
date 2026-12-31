@@ -1,12 +1,22 @@
 use jiff::Timestamp;
 use lact_schema::{DeviceStats, TemperatureKey};
 use serde::{Deserialize, Serialize};
-use std::{borrow::Cow, collections::BTreeMap};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 #[derive(Default, Debug)]
 pub struct StatsData {
     stats: BTreeMap<StatType, Vec<(Timestamp, f64)>>,
-    throttling: Vec<Vec<(Timestamp, Vec<String>)>>,
+    throttling: Vec<ThrottlingSection>,
+}
+
+#[derive(Debug)]
+pub struct ThrottlingSection {
+    pub start: Timestamp,
+    pub end: Option<Timestamp>,
+    pub reasons: BTreeSet<String>,
 }
 
 pub type StatSeriesRef<'a> = &'a [(Timestamp, f64)];
@@ -121,7 +131,7 @@ impl StatsData {
             .is_some_and(|info| !info.is_empty());
 
         if is_throttling {
-            let text: Vec<String> = stats
+            let reasons = stats
                 .throttle_info
                 .iter()
                 .flatten()
@@ -131,20 +141,25 @@ impl StatsData {
                     } else {
                         format!("{throttle_type} ({})", details.join(","))
                     }
-                })
-                .collect();
+                });
 
-            if let Some(last_section) = self.throttling.last_mut() {
-                last_section.push((timestamp, text));
-            } else {
-                self.throttling.push(vec![(timestamp, text)]);
+            // Push a new section if there is no unfinished one
+            match self.throttling.last_mut() {
+                Some(last_section) if last_section.end.is_none() => {
+                    last_section.reasons.extend(reasons);
+                }
+                _ => {
+                    self.throttling.push(ThrottlingSection {
+                        start: timestamp,
+                        end: None,
+                        reasons: reasons.collect(),
+                    });
+                }
             }
-        } else if self
-            .throttling
-            .last()
-            .is_none_or(|last_section| !last_section.is_empty())
+        } else if let Some(last_section) = self.throttling.last_mut()
+            && last_section.end.is_none()
         {
-            self.throttling.push(vec![]);
+            last_section.end = Some(timestamp);
         };
     }
 
@@ -152,9 +167,9 @@ impl StatsData {
         self.stats.keys()
     }
 
-    // pub fn throttling_sections(&self) -> &[Vec<(i64, Vec<String>)>] {
-    //     &self.throttling
-    // }
+    pub fn throttling_sections(&self) -> &[ThrottlingSection] {
+        &self.throttling
+    }
 
     pub fn get_series<'a>(
         &'a self,
@@ -202,10 +217,10 @@ impl StatsData {
             data.drain(..first_valid);
         }
 
-        for throttle in &mut self.throttling {
-            let first_valid = throttle.partition_point(|(timestamp, _)| *timestamp < earliest);
-            throttle.drain(..first_valid);
-        }
+        let first_valid = self
+            .throttling
+            .partition_point(|section| section.end.is_some_and(|end| end < earliest));
+        self.throttling.drain(..first_valid);
 
         self.stats.retain(|_, data| !data.is_empty());
     }
