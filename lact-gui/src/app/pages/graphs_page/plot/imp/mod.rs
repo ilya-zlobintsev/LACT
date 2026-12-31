@@ -132,15 +132,6 @@ impl WidgetImpl for Plot {
 
         let series = data.get_series(&stats).collect_vec();
 
-        if series
-            .iter()
-            .flat_map(|(_, data)| data.iter())
-            .next()
-            .is_none()
-        {
-            return;
-        }
-
         let layout = PlotLayout::plan(
             (width, height),
             &series,

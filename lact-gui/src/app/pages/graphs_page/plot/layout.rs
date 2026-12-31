@@ -1,4 +1,3 @@
-use anyhow::Context as _;
 use gtk::{pango, prelude::WidgetExt};
 use itertools::Itertools as _;
 use jiff::{SignedDuration, Timestamp};
@@ -66,7 +65,7 @@ impl PlotLayout {
             .flat_map(|(_, points)| points.iter())
             .map(|(x, _)| *x)
             .max()
-            .context("Should have data")?;
+            .unwrap_or_else(Timestamp::now);
 
         let x_range = (x_end - time_range, x_end);
 
@@ -75,7 +74,7 @@ impl PlotLayout {
             .flat_map(|(_, points)| points.iter())
             .map(|(_, y)| *y)
             .max_by(f64::total_cmp)
-            .context("Should have data")?
+            .unwrap_or_default()
             .max(100.0);
 
         let mut x_labels = Vec::with_capacity(MAX_LABELS);
