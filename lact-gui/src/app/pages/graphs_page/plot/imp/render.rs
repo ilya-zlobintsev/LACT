@@ -1,5 +1,5 @@
 use crate::app::pages::graphs_page::{
-    plot::{imp::HoveredPoint, layout::PlotLayout, series_dashes},
+    plot::{PlotColorScheme, imp::HoveredPoint, layout::PlotLayout, series_dashes},
     plots_bin::{FOURCC_FORMAT, PlotContext, VK_FORMAT},
     stat::{StatSeriesRef, StatType, ThrottlingSection},
 };
@@ -30,6 +30,7 @@ pub struct RenderBuffer {
 
 pub struct RenderParams<'a> {
     pub scale: f64,
+    pub colors: PlotColorScheme,
     pub series: &'a [(&'a StatType, StatSeriesRef<'a>)],
     pub throttling: &'a [ThrottlingSection],
     pub hovered_point: Option<HoveredPoint>,
@@ -271,12 +272,11 @@ impl super::Plot {
     ) -> anyhow::Result<()> {
         let width = width as f64 / params.scale;
         let height = height as f64 / params.scale;
-        let colors = self.colors.borrow();
 
         ctx.set_transform(Affine::scale(params.scale));
 
         // Grid
-        ctx.set_paint(colors.accent.with_alpha(0.22));
+        ctx.set_paint(params.colors.accent.with_alpha(0.22));
 
         let column_width = width / GRID_COLUMNS as f64;
         // Makes the grid move together with the data
@@ -294,14 +294,14 @@ impl super::Plot {
 
         // Hover line
         if let Some(point) = params.hovered_point {
-            ctx.set_paint(colors.accent.with_alpha(0.6));
+            ctx.set_paint(params.colors.accent.with_alpha(0.6));
 
             let x = point.plot_point.x;
             ctx.fill_rect(&Rect::new(x - 0.5, 0.0, x + 0.5, height));
         }
 
         // Throttling
-        ctx.set_paint(colors.throttling.with_alpha(0.12));
+        ctx.set_paint(params.colors.throttling.with_alpha(0.12));
 
         for section in params.throttling {
             let start_x = layout.x_coord(section.start);
@@ -379,18 +379,18 @@ impl super::Plot {
                 area.line_to((first.x, height));
                 area.close_path();
 
-                ctx.set_paint(colors.accent.with_alpha(0.35));
+                ctx.set_paint(params.colors.accent.with_alpha(0.35));
                 ctx.fill_path(&area);
             }
 
-            ctx.set_paint(colors.accent);
+            ctx.set_paint(params.colors.accent);
             ctx.set_stroke(stroke);
             ctx.stroke_path(&path);
         }
 
         // Selected point
         if let Some(point) = params.hovered_point {
-            ctx.set_paint(colors.accent);
+            ctx.set_paint(params.colors.accent);
 
             let circle = Circle::new(point.plot_point, 5.0);
             ctx.fill_path(&circle.to_path(0.1));

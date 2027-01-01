@@ -43,14 +43,6 @@ impl Plot {
     pub fn set_stats(&self, stats: Vec<StatType>) {
         self.imp().stats.replace(stats);
     }
-
-    pub fn colors(&self) -> PlotColorScheme {
-        *self.imp().colors.borrow()
-    }
-
-    pub fn set_colors(&self, colors: PlotColorScheme) {
-        self.imp().colors.replace(colors);
-    }
 }
 
 impl Default for Plot {

@@ -13,11 +13,7 @@ use plotters::{
     chart::ChartBuilder,
     prelude::{Circle, EmptyElement, IntoDrawingArea, Text},
     series::{LineSeries, PointSeries},
-    style::{
-        Color, ShapeStyle, TextStyle,
-        full_palette::{INDIGO, LIGHTBLUE},
-        text_anchor::Pos,
-    },
+    style::{Color, ShapeStyle, TextStyle, text_anchor::Pos},
 };
 use plotters_cairo::CairoBackend;
 use relm4::{
@@ -107,8 +103,9 @@ impl relm4::Component for FanCurveEditor {
             #[name = "drawing_area"]
             gtk::DrawingArea {
                 set_expand: true,
-                set_draw_func[chart = model.chart.clone()] => move |_, ctx, width, height| {
-                    chart.draw_chart(ctx, width, height, PlotColorScheme::current());
+                add_css_class: css::ACCENT,
+                set_draw_func[chart = model.chart.clone()] => move |area, ctx, width, height| {
+                    chart.draw_chart(ctx, width, height, PlotColorScheme::current(area));
                 },
 
                 add_controller = gtk::GestureClick {
@@ -447,7 +444,7 @@ fn draw_chart<const I: usize>(
                 .into_iter()
                 .chain(data.iter().map(|(x, y)| (*x as f32, *y)))
                 .chain(data.last().map(|(_, y)| (*temp_range.end(), *y))),
-            &LIGHTBLUE,
+            &colors.accent.to_plotters(),
         ))
         .unwrap();
 
@@ -455,10 +452,10 @@ fn draw_chart<const I: usize>(
         .draw_series(PointSeries::of_element(
             data.iter().map(|(x, y)| (*x as f32, *y)).enumerate(),
             8,
-            ShapeStyle::from(&LIGHTBLUE).filled(),
-            &|(i, coord), size, mut style| {
+            ShapeStyle::from(&colors.accent.to_plotters()).filled(),
+            &|(i, coord), mut size, style| {
                 if hovered_point == Some(i) {
-                    style.color = INDIGO.to_rgba();
+                    size = size * 3 / 2;
                 }
 
                 EmptyElement::at(coord)

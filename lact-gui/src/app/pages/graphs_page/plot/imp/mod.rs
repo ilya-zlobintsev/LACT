@@ -44,7 +44,6 @@ const BORDER_RADIUS: f32 = 8.0;
 pub struct Plot {
     pub(super) data: RefCell<Arc<RwLock<StatsData>>>,
     pub(super) stats: RefCell<Vec<StatType>>,
-    pub(super) colors: RefCell<PlotColorScheme>,
 
     buffer_rx: mpsc::Receiver<RenderBuffer>,
     buffer_tx: mpsc::SyncSender<RenderBuffer>,
@@ -176,8 +175,11 @@ impl WidgetImpl for Plot {
         let layout_time = started_at.elapsed();
         let started_at = Instant::now();
 
+        let colors = PlotColorScheme::current(&*self.obj());
+
         let params = RenderParams {
             scale,
+            colors,
             series: &series,
             throttling: data.throttling_sections(),
             hovered_point,
@@ -201,12 +203,12 @@ impl WidgetImpl for Plot {
         snapshot.append_texture(&plot_texture, &bounds);
         snapshot.pop();
 
-        let border_color = self.colors.borrow().accent.to_gdk();
-        snapshot.append_border(&outline, &[1.0; 4], &[border_color; 4]);
+        snapshot.append_border(&outline, &[1.0; 4], &[colors.accent.to_gdk(); 4]);
 
         if let Some(hovered) = hovered_point {
             self.draw_hovered_legend(
                 snapshot,
+                colors,
                 hovered,
                 &series,
                 data.throttling_sections(),
@@ -230,14 +232,14 @@ impl Plot {
     fn draw_hovered_legend(
         &self,
         snapshot: &gtk::Snapshot,
+        colors: PlotColorScheme,
         hovered: HoveredPoint,
         series: &[(&StatType, StatSeriesRef<'_>)],
         throttling: &[ThrottlingSection],
         layout: &PlotLayout,
     ) {
         let widget = self.obj();
-        let color = widget.color();
-        let colors = self.colors.borrow();
+        let color = colors.text.to_gdk();
 
         let stat = series[hovered.series].0;
         let value_text = widget.create_pango_layout(Some(&fmt_stat(hovered.value, stat)));
@@ -319,7 +321,6 @@ impl Default for Plot {
         Self {
             buffer_tx,
             buffer_rx,
-            colors: RefCell::new(PlotColorScheme::current()),
             data: RefCell::new(Arc::default()),
             cursor_pos: RefCell::new(None),
             scene: RefCell::new(vello_gpu::Scene::new(0, 0)),

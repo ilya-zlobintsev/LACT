@@ -81,13 +81,12 @@ impl relm4::factory::FactoryComponent for PlotComponent {
                 #[name = "plot"]
                 Plot {
                     set_data: self.data.clone(),
+                    add_css_class: css::ACCENT,
 
                     #[watch]
                     set_cursor: self.get_cursor().as_ref(),
                     #[watch]
                     set_time_period_seconds: self.time_period.value() as i64,
-                    #[watch]
-                    set_colors: PlotColorScheme::current(),
 
                     set_stats: self.selected_stats(),
 
@@ -271,7 +270,7 @@ impl relm4::factory::Position<GridPosition, DynamicIndex> for PlotComponent {
 impl PlotComponent {
     fn update_legend(&mut self, widgets: &PlotComponentWidgets) {
         let data = self.data.read().unwrap();
-        let colors = widgets.plot.colors();
+        let colors = PlotColorScheme::current(&widgets.plot);
 
         let selected_stats = self.selected_stats();
         let series = data.get_series(&selected_stats);

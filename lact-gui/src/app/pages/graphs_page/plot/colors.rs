@@ -1,12 +1,8 @@
-use gtk::gdk;
+use gtk::{gdk, glib::object::IsA, prelude::WidgetExt as _};
 use vello_gpu::color::{AlphaColor, Srgb};
 
 const fn rgba_color(r: u8, g: u8, b: u8, a: f32) -> AlphaColor<Srgb> {
     AlphaColor::from_rgb8(r, g, b).with_alpha(a)
-}
-
-const fn rgb_color(r: u8, g: u8, b: u8) -> AlphaColor<Srgb> {
-    AlphaColor::from_rgb8(r, g, b)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -16,45 +12,47 @@ pub struct PlotColorScheme {
     pub border: AlphaColor<Srgb>,
     pub border_secondary: AlphaColor<Srgb>,
     pub throttling: AlphaColor<Srgb>,
-    pub success: AlphaColor<Srgb>,
-    pub accent_bg: AlphaColor<Srgb>,
     pub error: AlphaColor<Srgb>,
     pub warning: AlphaColor<Srgb>,
     pub accent: AlphaColor<Srgb>,
 }
 
 impl PlotColorScheme {
-    pub const LIGHT: Self = Self {
-        background: rgba_color(255, 255, 255, 1.0),
-        text: rgba_color(0, 0, 0, 0.8),
-        border: rgba_color(0, 0, 0, 0.15),
-        border_secondary: rgba_color(0, 0, 0, 0.15),
-        throttling: rgba_color(0, 0, 0, 0.5),
-        success: rgba_color(27, 133, 83, 1.0),
-        accent_bg: rgba_color(53, 132, 228, 1.0),
-        error: rgba_color(192, 28, 40, 1.0),
-        warning: rgba_color(156, 110, 3, 1.0),
-        accent: rgb_color(28, 113, 216),
-    };
+    const fn light(accent: AlphaColor<Srgb>) -> Self {
+        Self {
+            background: rgba_color(255, 255, 255, 1.0),
+            text: rgba_color(0, 0, 0, 0.8),
+            border: rgba_color(0, 0, 0, 0.15),
+            border_secondary: rgba_color(0, 0, 0, 0.15),
+            throttling: rgba_color(0, 0, 0, 0.5),
+            error: rgba_color(192, 28, 40, 1.0),
+            warning: rgba_color(156, 110, 3, 1.0),
+            accent,
+        }
+    }
 
-    pub const DARK: Self = Self {
-        background: rgba_color(29, 29, 32, 1.0),
-        text: rgba_color(255, 255, 255, 1.0),
-        border: rgba_color(255, 255, 255, 0.35),
-        border_secondary: rgba_color(255, 255, 255, 0.15),
-        throttling: rgba_color(255, 255, 255, 0.5),
-        success: rgba_color(143, 240, 164, 1.0),
-        accent_bg: rgba_color(53, 132, 228, 1.0),
-        error: rgba_color(255, 123, 99, 1.0),
-        warning: rgba_color(248, 228, 92, 1.0),
-        accent: rgb_color(98, 160, 234),
-    };
+    const fn dark(accent: AlphaColor<Srgb>) -> Self {
+        Self {
+            background: rgba_color(29, 29, 32, 1.0),
+            text: rgba_color(255, 255, 255, 1.0),
+            border: rgba_color(255, 255, 255, 0.35),
+            border_secondary: rgba_color(255, 255, 255, 0.15),
+            throttling: rgba_color(255, 255, 255, 0.5),
+            error: rgba_color(255, 123, 99, 1.0),
+            warning: rgba_color(248, 228, 92, 1.0),
+            accent,
+        }
+    }
 
-    pub fn current() -> Self {
+    /// The accent is taken from the widget color, so the widget needs the `accent` style class
+    pub fn current(widget: &impl IsA<gtk::Widget>) -> Self {
+        let color = widget.color();
+        let accent = AlphaColor::new([color.red(), color.green(), color.blue(), color.alpha()]);
+
         if adw::StyleManager::default().is_dark() {
-            Self::DARK
+            Self::dark(accent)
         } else {
-            Self::LIGHT
+            Self::light(accent)
         }
     }
 }

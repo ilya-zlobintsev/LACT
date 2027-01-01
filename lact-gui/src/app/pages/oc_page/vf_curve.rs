@@ -125,9 +125,10 @@ impl relm4::Component for VfCurveEditor {
                     #[name = "drawing_area"]
                     gtk::DrawingArea {
                         set_expand: true,
+                        add_css_class: css::ACCENT,
 
-                        set_draw_func[model] => move |_, ctx, width, height| {
-                            model.draw_chart(ctx, width, height, PlotColorScheme::current());
+                        set_draw_func[model] => move |area, ctx, width, height| {
+                            model.draw_chart(ctx, width, height, PlotColorScheme::current(area));
                         },
 
                         add_controller = gtk::GestureClick {
@@ -523,19 +524,19 @@ impl VfCurveEditor {
         chart
             .draw_series(LineSeries::new(
                 points.iter().map(vf_point_coords),
-                &colors.success.to_plotters(),
+                &colors.accent.to_plotters(),
             ))
             .unwrap()
             .label(fl!(I18N, "vf-active-curve"))
             .legend(move |(x, y)| {
                 Rectangle::new(
                     [(x - 15, y + 2), (x, y - 1)],
-                    colors.success.to_plotters().filled(),
+                    colors.accent.to_plotters().filled(),
                 )
             });
 
         if curve_has_offsets(points) {
-            let base_line_style = colors.success.to_plotters().mix(0.3);
+            let base_line_style = colors.accent.to_plotters().mix(0.3);
             chart
                 .draw_series(LineSeries::new(
                     points.iter().map(vf_point_base_coords),
@@ -622,9 +623,7 @@ impl VfCurveEditor {
         }
 
         let active_style = colors.text.to_plotters();
-        let hovered_style = colors.accent_bg.to_plotters();
-        let selected_style = colors.accent_bg.to_plotters().mix(0.8);
-        let selected_area_style = colors.text.to_plotters().mix(0.1);
+        let selected_area_style = colors.accent.to_plotters().mix(0.2);
 
         let hovered_point = self
             .dragging_point
@@ -654,15 +653,8 @@ impl VfCurveEditor {
             .draw_series(PointSeries::of_element(
                 points.iter().map(vf_point_coords).enumerate(),
                 3,
-                ShapeStyle::from(&colors.success.to_plotters()).filled(),
+                ShapeStyle::from(&colors.accent.to_plotters()).filled(),
                 &|(i, coord), mut size, mut style| {
-                    if let Some((selected_start, selected_end)) = selected_voltage_range {
-                        let voltage = coord.0 as usize;
-                        if selected_start < voltage && voltage < selected_end {
-                            style.color = selected_style.to_rgba();
-                        }
-                    }
-
                     let is_active = active_voltage == Some(coord.0 as u64);
                     if is_active {
                         style.color = active_style.to_rgba();
@@ -675,7 +667,6 @@ impl VfCurveEditor {
                     let text = if hovered_point == Some(i) {
                         let point = points[i];
 
-                        style.color = hovered_style.to_rgba();
                         size *= 2;
 
                         let mut text = fmt_value_with_unit(point.freq, &fl!(I18N, "mhz"));
