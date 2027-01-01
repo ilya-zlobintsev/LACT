@@ -274,11 +274,11 @@ gui-version = GUI Version
 service-version-mismatch = mismatched
 service-logs = Service Logs
 
-service-start = Start
-service-stop = Stop
+service-enable = Enable
+service-disable = Disable
+service-start-once = Start once
+service-stop-once = Stop once
 service-restart = Restart
-service-autostart = Autostart on boot
-service-autostart-disable = Also disable autostart
 
 version-mismatch-description =
     Version mismatch between GUI and Daemon ({$gui_version}-{$gui_commit} vs {$daemon_version}-{$daemon_commit})!
