@@ -126,12 +126,7 @@ jobs:
       with:
         bundle: io.github.ilya_zlobintsev.LACT.flatpak
         manifest-path: flatpak/io.github.ilya_zlobintsev.LACT.yaml
-        cache-key: flatpak-builder-${{ github.sha }}
-    - name: Upload artifacts
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-      with:
-        name: flatpak
-        path: io.github.ilya_zlobintsev.LACT.flatpak
+        artifact-name: flatpak
 
   build-docker:
     runs-on: ubuntu-latest
