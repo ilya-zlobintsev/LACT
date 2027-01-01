@@ -1,11 +1,13 @@
 #![warn(clippy::pedantic)]
 #![allow(clippy::missing_panics_doc)]
 
+mod bench;
 mod subcommands;
 
 use crate::subcommands::{
-    current_auto_switch, current_profile, detach, info, list_gpus, list_profiles, power_limit,
-    reattach, set_auto_switch, set_profile, snapshot, stats,
+    create_profile, current_auto_switch, current_profile, curve, delete_profile, detach, info,
+    list_gpus, list_profiles, lock, power_limit, pstates, reattach, set, set_auto_switch,
+    set_profile, set_profile_rule, snapshot, stats,
 };
 use anyhow::{Context, Result, bail};
 use lact_client::DaemonClient;
@@ -34,8 +36,13 @@ pub fn run(args: CliArgs) -> Result<()> {
         match &args.subcommand {
             CliCommand::List => list_gpus(ctx).await,
             CliCommand::Info => info(ctx).await,
-            CliCommand::Stats => stats(ctx).await,
+            CliCommand::Stats(stats_args) => stats(stats_args, ctx).await,
+            CliCommand::Bench(bench_args) => bench::bench(bench_args, ctx).await,
+            CliCommand::Curve(curve_args) => curve(curve_args, ctx).await,
+            CliCommand::Pstates => pstates(ctx).await,
+            CliCommand::Lock(lock_args) => lock(lock_args, ctx).await,
             CliCommand::Snapshot => snapshot(ctx).await,
+            CliCommand::Set(set_args) => set(set_args, ctx).await,
             CliCommand::PowerLimit { cmd } => power_limit(ctx, cmd.as_ref()).await,
             CliCommand::Profile(profile_args) => match &profile_args.subcommand {
                 None => current_profile(profile_args, ctx).await,
@@ -44,6 +51,15 @@ pub fn run(args: CliArgs) -> Result<()> {
                     ProfileCommand::Get => current_profile(profile_args, ctx).await,
                     ProfileCommand::Set(set_profile_args) => {
                         set_profile(set_profile_args, ctx).await
+                    }
+                    ProfileCommand::Create(create_profile_args) => {
+                        create_profile(create_profile_args, ctx).await
+                    }
+                    ProfileCommand::Delete(delete_profile_args) => {
+                        delete_profile(delete_profile_args, ctx).await
+                    }
+                    ProfileCommand::Rule(profile_rule_args) => {
+                        set_profile_rule(profile_rule_args, ctx).await
                     }
                     ProfileCommand::AutoSwitch(auto_switch_args) => {
                         match &auto_switch_args.subcommand {

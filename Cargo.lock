@@ -1584,9 +1584,13 @@ dependencies = [
 name = "lact-cli"
 version = "0.10.3"
 dependencies = [
+ "amdgpu-sysfs",
  "anyhow",
+ "indexmap",
  "lact-client",
  "lact-schema",
+ "serde",
+ "serde_json",
  "tokio",
 ]
 

@@ -286,6 +286,25 @@ There is also a cli available.
   Link Speed: 8 GT/s PCIe gen 3 x8
   ```
 
+- Changing GPU settings (clocks, voltages, power limit, fan, performance level):
+
+  `lact cli set [OPTIONS]` — options that are left out keep their current value, and
+  `lact cli set` without options prints the current settings. `--config FILE` loads a
+  full config snapshot first (`lact cli set --json > config.json` to save one). See
+  `lact cli set --help` for the available options.
+
+- Available P-states, clock ranges and offset limits: `lact cli pstates`
+
+- NVIDIA V/F curve: `lact cli curve` (dump; `--full` for every point) and
+  `lact cli curve --offset/--flat/--clear` to edit it
+
+- Running something while logging GPU stats, killing it if the GPU stops responding:
+
+  `lact cli bench [OPTIONS] -- <COMMAND...>`
+
+- Add `--json` to `lact cli` commands for machine-readable output (JSON lines for
+  `bench` and `stats --watch`; in bench JSON mode the child's stdout goes to stderr).
+
 - Profiles
   `lact cli profile [COMMAND]`
 
@@ -321,6 +340,12 @@ There is also a cli available.
     ```
     Performance
     ```
+
+    - Create, delete and set a profile rule:
+
+      `lact cli profile create <NAME> [--from <empty|default|PROFILE>]`  
+      `lact cli profile delete <NAME>`  
+      `lact cli profile rule <NAME> --process <PROCESS> [--args <ARGS>] | --gamemode | --clear`
 
     - Auto switch profiles
       `lact cli profile auto-switch [COMMAND]`
