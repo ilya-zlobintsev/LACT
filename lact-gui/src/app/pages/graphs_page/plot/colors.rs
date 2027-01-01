@@ -20,7 +20,7 @@ pub struct PlotColorScheme {
     pub accent_bg: AlphaColor<Srgb>,
     pub error: AlphaColor<Srgb>,
     pub warning: AlphaColor<Srgb>,
-    pub data_palette: &'static [AlphaColor<Srgb>],
+    pub accent: AlphaColor<Srgb>,
 }
 
 impl PlotColorScheme {
@@ -34,13 +34,7 @@ impl PlotColorScheme {
         accent_bg: rgba_color(53, 132, 228, 1.0),
         error: rgba_color(192, 28, 40, 1.0),
         warning: rgba_color(156, 110, 3, 1.0),
-        data_palette: &[
-            rgb_color(198, 70, 0),
-            rgb_color(38, 162, 105),
-            rgb_color(192, 28, 40),
-            rgb_color(28, 113, 216),
-            rgb_color(229, 165, 10),
-        ],
+        accent: rgb_color(28, 113, 216),
     };
 
     pub const DARK: Self = Self {
@@ -53,13 +47,7 @@ impl PlotColorScheme {
         accent_bg: rgba_color(53, 132, 228, 1.0),
         error: rgba_color(255, 123, 99, 1.0),
         warning: rgba_color(248, 228, 92, 1.0),
-        data_palette: &[
-            rgb_color(246, 97, 81),
-            rgb_color(87, 227, 137),
-            rgb_color(248, 228, 92),
-            rgb_color(98, 160, 234),
-            rgb_color(255, 163, 72),
-        ],
+        accent: rgb_color(98, 160, 234),
     };
 
     pub fn current() -> Self {
@@ -68,10 +56,6 @@ impl PlotColorScheme {
         } else {
             Self::LIGHT
         }
-    }
-
-    pub fn data_color(&self, idx: usize) -> AlphaColor<Srgb> {
-        self.data_palette[idx % self.data_palette.len()]
     }
 }
 

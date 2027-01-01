@@ -150,7 +150,6 @@ export-csv = Vie CSV:na
 edit-graph-sensors = Muokkaa kaavioiden antureita
 reconnecting-to-daemon = Yhteys palveluun katkesi; yhdistetään uudelleen...
 daemon-connection-lost = Yhteys katkennut
-plot-show-detailed-info = Näytä yksityiskohtaiset tiedot
 settings-profile = Asetusprofiili
 auto-switch-profiles = Vaihda automaattisesti
 add-profile = Lisää uusi profiili

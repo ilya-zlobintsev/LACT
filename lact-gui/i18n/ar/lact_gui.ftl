@@ -164,7 +164,6 @@ amd-oc-description =
     انظر <a href="https://github.com/ilya-zlobintsev/LACT/wiki/Overclocking-(AMD)">الويكي</a> لمزيد من المعلومات.
 reconnecting-to-daemon = فُقد الاتصال بالخدمة، جارٍ إعادة الاتصال...
 daemon-connection-lost = فُقد الاتصال
-plot-show-detailed-info = أظهر معلومات مفصلة
 generate-debug-snapshot = ولّد لقطة تصحيح
 dump-vbios = تفريغ VBIOS
 reset-all-config = صفّر كل التضبيطات

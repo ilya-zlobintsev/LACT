@@ -4,7 +4,6 @@ mod render;
 
 use std::{
     cell::{Cell, RefCell},
-    cmp,
     sync::{Arc, RwLock, mpsc},
     time::{Duration, Instant},
 };
@@ -16,17 +15,17 @@ use crate::app::{
         plots_bin::PlotsBin,
         stat::{StatSeriesRef, StatType, StatsData, ThrottlingSection},
     },
-    utils::formatting::{self, fmt_stat},
+    utils::formatting::fmt_stat,
 };
 use gtk::{
     gdk::prelude::{SurfaceExt as _, TextureExt},
     glib::{
         self, Properties,
-        object::{Cast, CastNone as _, ObjectExt as _},
+        object::{CastNone as _, ObjectExt as _},
         subclass::{object::ObjectImpl, types::ObjectSubclass},
         types::StaticType as _,
     },
-    prelude::{NativeExt as _, SnapshotExt as _, WidgetExt as _},
+    prelude::{NativeExt as _, SnapshotExt as _, SnapshotExtManual as _, WidgetExt as _},
     subclass::widget::WidgetImpl,
 };
 use gtk::{gsk, subclass::prelude::*};
@@ -38,6 +37,7 @@ use vello_gpu::kurbo::Point;
 
 const CURSOR_SNAP_MARGIN: f64 = 10.0;
 const HOVERED_TEXT_MARGIN: f64 = 5.0;
+const BORDER_RADIUS: f32 = 8.0;
 
 #[derive(Properties)]
 #[properties(wrapper_type = super::Plot)]
@@ -132,37 +132,22 @@ impl WidgetImpl for Plot {
 
         let series = data.get_series(&stats).collect_vec();
 
-        let layout = PlotLayout::plan(
-            (width, height),
-            &series,
-            time_range,
-            self.obj().upcast_ref(),
-        )
-        .expect("Could not plan");
+        let layout = PlotLayout::plan((width, height), &series, time_range);
 
         let cursor = self
             .cursor_pos
             .borrow()
-            .map(|(x, y)| {
-                let x = x - layout.margins.left as f64;
-                let y = y - layout.margins.top as f64;
-
-                (x, y)
-            })
-            .filter(|(x, y)| {
-                *x > 0.0 && *x < layout.plot_width && *y > 0.0 && *y < layout.plot_height
-            })
+            .filter(|(x, y)| *x > 0.0 && *x < layout.width && *y > 0.0 && *y < layout.height)
             .map(|(x, y)| vello_gpu::kurbo::Point::new(x, y));
 
         let hovered_point = cursor.and_then(|cursor| {
-            let cursor_time =
-                layout.x_range.0 + layout.x_delta.mul_f64(cursor.x / layout.plot_width);
+            let cursor_time = layout.x_range.0 + layout.x_delta.mul_f64(cursor.x / layout.width);
 
             series
                 .iter()
                 .enumerate()
                 .rev()
-                .flat_map(|(i, (_, data))| {
+                .flat_map(|(i, (stat, data))| {
                     let point = data.partition_point(|(ts, _value)| *ts < cursor_time);
                     let layout = &layout;
 
@@ -170,7 +155,7 @@ impl WidgetImpl for Plot {
                         .skip(point.saturating_sub(1))
                         .take(2)
                         .map(move |(ts, value)| {
-                            let point = layout.plot_coord(*ts, *value);
+                            let point = layout.plot_coord(stat, *ts, *value);
 
                             HoveredPoint {
                                 timestamp: *ts,
@@ -195,7 +180,6 @@ impl WidgetImpl for Plot {
             scale,
             series: &series,
             throttling: data.throttling_sections(),
-            cursor,
             hovered_point,
         };
 
@@ -205,35 +189,20 @@ impl WidgetImpl for Plot {
         let started_at = Instant::now();
 
         let bounds = gtk::graphene::Rect::new(
-            0.0 + layout.margins.left as f32,
-            0.0 + layout.margins.top as f32,
+            0.0,
+            0.0,
             (plot_texture.width() as f64 / scale) as f32,
             (plot_texture.height() as f64 / scale) as f32,
         );
 
+        // Clipping in vello is done on the CPU and is much slower
+        let outline = gsk::RoundedRect::from_rect(bounds, BORDER_RADIUS);
+        snapshot.push_rounded_clip(&outline);
         snapshot.append_texture(&plot_texture, &bounds);
+        snapshot.pop();
 
-        let color = self.obj().color();
-
-        for (timestamp, x_label) in &layout.x_labels {
-            snapshot.save();
-
-            let point = layout.x_label_coord(*timestamp, x_label);
-            snapshot.translate(&point);
-            snapshot.append_layout(x_label, &color);
-
-            snapshot.restore();
-        }
-
-        for (value, y_label) in &layout.y_labels {
-            snapshot.save();
-
-            let point = layout.y_label_coord(*value, y_label);
-            snapshot.translate(&point);
-            snapshot.append_layout(y_label, &color);
-
-            snapshot.restore();
-        }
+        let border_color = self.colors.borrow().accent.to_gdk();
+        snapshot.append_border(&outline, &[1.0; 4], &[border_color; 4]);
 
         if let Some(hovered) = hovered_point {
             self.draw_hovered_legend(
@@ -270,12 +239,8 @@ impl Plot {
         let color = widget.color();
         let colors = self.colors.borrow();
 
-        let ts_text =
-            widget.create_pango_layout(Some(&formatting::fmt_timestamp_to_dt(hovered.timestamp)));
-
         let stat = series[hovered.series].0;
-        let value_text =
-            widget.create_pango_layout(Some(&fmt_stat(hovered.value, stat, None, None)));
+        let value_text = widget.create_pango_layout(Some(&fmt_stat(hovered.value, stat)));
 
         let throttling_text = throttling
             .iter()
@@ -290,8 +255,8 @@ impl Plot {
                 )))
             });
 
-        let mut text_height = (ts_text.pixel_size().1 + value_text.pixel_size().1) as f64;
-        let mut text_width = cmp::max(ts_text.pixel_size().0, value_text.pixel_size().0) as f64;
+        let mut text_height = value_text.pixel_size().1 as f64;
+        let mut text_width = value_text.pixel_size().0 as f64;
 
         if let Some(throttling_text) = &throttling_text {
             let size = throttling_text.pixel_size();
@@ -302,18 +267,14 @@ impl Plot {
         let outline_width = text_width + HOVERED_TEXT_MARGIN * 2.0;
         let outline_height = text_height + HOVERED_TEXT_MARGIN * 2.0;
 
-        if outline_width > layout.plot_width || outline_height > layout.plot_height {
+        if outline_width > layout.width || outline_height > layout.height {
             return;
         }
 
-        let x = (hovered.plot_point.x + layout.margins.left as f64 - outline_width / 2.0).clamp(
-            layout.margins.left as f64,
-            layout.width as f64 - outline_width,
-        );
+        let x =
+            (hovered.plot_point.x - outline_width / 2.0).clamp(0.0, layout.width - outline_width);
 
-        let mut y = hovered.plot_point.y + layout.margins.top as f64
-            - outline_height
-            - (HOVERED_TEXT_MARGIN * 2.0); // 2x margin for extra space above/below the point
+        let mut y = hovered.plot_point.y - outline_height - (HOVERED_TEXT_MARGIN * 2.0); // 2x margin for extra space above/below the point
 
         if y < 0.0 {
             y += outline_height + (HOVERED_TEXT_MARGIN * 4.0);
@@ -337,12 +298,6 @@ impl Plot {
             HOVERED_TEXT_MARGIN as f32,
         ));
 
-        snapshot.append_layout(&ts_text, &color);
-
-        snapshot.translate(&gtk::graphene::Point::new(
-            0.0,
-            ts_text.pixel_size().1 as f32,
-        ));
         snapshot.append_layout(&value_text, &color);
 
         if let Some(throttle_text) = throttling_text {

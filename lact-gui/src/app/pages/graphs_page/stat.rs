@@ -301,9 +301,4 @@ impl StatType {
             GpuVoltage | Voltage(_) => 0,
         }
     }
-
-    pub fn show_peak(&self) -> bool {
-        use StatType::*;
-        !matches!(self, VramSize | PowerCap)
-    }
 }

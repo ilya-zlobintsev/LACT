@@ -164,7 +164,6 @@ export-csv = ສົ່ງອອກເປັນ CSV
 edit-graph-sensors = ແກ້ໄຂເຊັນເຊີກຣາຟ
 reconnecting-to-daemon = ຂາດການເຊື່ອມຕໍ່ກັບເດມອນ, ກຳລັງເຊື່ອມຕໍ່ໃໝ່...
 daemon-connection-lost = ຂາດການເຊື່ອມຕໍ່
-plot-show-detailed-info = ສະແດງຂໍ້ມູນແບບລະອຽດ
 settings-profile = ໂປຣໄຟລ໌ການຕັ້ງຄ່າ
 auto-switch-profiles = ປ່ຽນອັດຕະໂນມັດ
 add-profile = ເພີ່ມໂປຣໄຟລ໌ໃໝ່

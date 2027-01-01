@@ -207,7 +207,6 @@ export-csv = wyeksportuj jako CSV
 edit-graph-sensors = edytuj czujniki wykresu
 reconnecting-to-daemon = Utracono połączenie z usługą (demonem), ponowne łączenie...
 daemon-connection-lost = Utracono połączenie
-plot-show-detailed-info = Pokaż szczegółowe informacje
 theme = motyw
 theme-auto = automatycznie
 preferences = Preferencje

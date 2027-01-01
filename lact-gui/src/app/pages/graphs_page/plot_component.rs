@@ -9,7 +9,10 @@ use crate::app::{
     pages::graphs_page::plot::PlotColorScheme,
     utils::{dnd::DynamicIndexValue, formatting::fmt_stat},
 };
-use crate::{I18N, app::pages::graphs_page::plot::LegendLabel};
+use crate::{
+    I18N,
+    app::pages::graphs_page::plot::{LegendLabel, LegendSwatch, series_dashes, y_limits},
+};
 use gtk::{
     gdk,
     glib::{types::StaticType, value::ToValue as _},
@@ -23,7 +26,7 @@ use itertools::Itertools as _;
 use legend_entry::{LegendEntry, LegendEntryMsg};
 use relm4::{
     RelmObjectExt, RelmWidgetExt,
-    binding::{BoolBinding, ConnectBinding, F64Binding},
+    binding::{BoolBinding, F64Binding},
     css,
     factory::positions::GridPosition,
     prelude::{DynamicIndex, FactoryVecDeque},
@@ -35,7 +38,6 @@ pub struct PlotComponent {
     plots_per_row: F64Binding,
     data: Arc<RwLock<StatsData>>,
     edit_mode: BoolBinding,
-    print_extra_info: BoolBinding,
     time_period: gtk::Adjustment,
     legend: FactoryVecDeque<LegendEntry>,
 }
@@ -64,47 +66,33 @@ impl relm4::factory::FactoryComponent for PlotComponent {
     type CommandOutput = ();
 
     view! {
-        gtk::Frame {
+        gtk::Box {
+            set_orientation: gtk::Orientation::Vertical,
+            set_spacing: 5,
+
+            gtk::Label {
+                #[watch]
+                set_label: &self.top_values(),
+                set_halign: gtk::Align::End,
+                add_css_class: "caption",
+            },
+
             gtk::Overlay {
-                gtk::Box {
-                    set_orientation: gtk::Orientation::Vertical,
+                #[name = "plot"]
+                Plot {
+                    set_data: self.data.clone(),
 
-                    #[name = "plot"]
-                    Plot {
-                        set_data: self.data.clone(),
-                        set_margin_all: 10,
+                    #[watch]
+                    set_cursor: self.get_cursor().as_ref(),
+                    #[watch]
+                    set_time_period_seconds: self.time_period.value() as i64,
+                    #[watch]
+                    set_colors: PlotColorScheme::current(),
 
-                        #[watch]
-                        set_cursor: self.get_cursor().as_ref(),
-                        #[watch]
-                        set_time_period_seconds: self.time_period.value() as i64,
-                        #[watch]
-                        set_colors: PlotColorScheme::current(),
+                    set_stats: self.selected_stats(),
 
-                        set_stats: self.selected_stats(),
-
-                        #[watch]
-                        set_sensitive: !self.edit_mode.value(),
-                    },
-
-                    gtk::ScrolledWindow {
-                        set_hscrollbar_policy: gtk::PolicyType::Never,
-                        set_vscrollbar_policy: gtk::PolicyType::Never,
-                        set_propagate_natural_width: false,
-                        set_propagate_natural_height: true,
-                        set_has_frame: false,
-
-                        self.legend.widget() {
-                            set_selection_mode: gtk::SelectionMode::None,
-                            set_homogeneous: false,
-                            set_column_spacing: 16,
-                            set_row_spacing: 4,
-                            set_margin_all: 6,
-                            set_margin_bottom: 8,
-                            set_max_children_per_line: 6,
-                            set_halign: gtk::Align::Center,
-                        },
-                    },
+                    #[watch]
+                    set_sensitive: !self.edit_mode.value(),
                 },
 
                 add_overlay = &gtk::Box {
@@ -112,14 +100,8 @@ impl relm4::factory::FactoryComponent for PlotComponent {
                     set_spacing: 5,
                     set_halign: gtk::Align::End,
                     set_valign: gtk::Align::Start,
-                    set_margin_all: 20,
+                    set_margin_all: 10,
                     set_opacity: 0.9,
-
-                    gtk::ToggleButton {
-                        set_icon_name: "info-outline-symbolic",
-                        set_tooltip: &fl!(I18N, "plot-show-detailed-info"),
-                        bind: &self.print_extra_info,
-                    },
 
                     gtk::MenuButton {
                         #[watch]
@@ -155,52 +137,69 @@ impl relm4::factory::FactoryComponent for PlotComponent {
                         }
                     },
                 },
+            },
 
-                #[wrap(Clone::clone)]
-                add_controller = &gtk::DragSource {
-                    #[watch]
-                    set_actions: if self.edit_mode.value() { gdk::DragAction::MOVE } else { gdk::DragAction::empty() },
+            gtk::ScrolledWindow {
+                set_hscrollbar_policy: gtk::PolicyType::Never,
+                set_vscrollbar_policy: gtk::PolicyType::Never,
+                set_propagate_natural_width: false,
+                set_propagate_natural_height: true,
+                set_has_frame: false,
 
-                    connect_prepare[plot, index, edit_mode = self.edit_mode.clone()] => move |drag_source, _, _| {
-                        if edit_mode.value() {
-                            let paintable = gtk::WidgetPaintable::new(Some(&plot));
-                            drag_source.set_icon(Some(&paintable), 0, 0);
+                self.legend.widget() {
+                    set_selection_mode: gtk::SelectionMode::None,
+                    set_homogeneous: false,
+                    set_column_spacing: 16,
+                    set_row_spacing: 4,
+                    set_max_children_per_line: 6,
+                    set_halign: gtk::Align::Start,
+                },
+            },
 
-                            Some(gdk::ContentProvider::for_value(&DynamicIndexValue(index.clone()).to_value()))
-                        } else {
-                            None
-                        }
+            #[wrap(Clone::clone)]
+            add_controller = &gtk::DragSource {
+                #[watch]
+                set_actions: if self.edit_mode.value() { gdk::DragAction::MOVE } else { gdk::DragAction::empty() },
+
+                connect_prepare[plot, index, edit_mode = self.edit_mode.clone()] => move |drag_source, _, _| {
+                    if edit_mode.value() {
+                        let paintable = gtk::WidgetPaintable::new(Some(&plot));
+                        drag_source.set_icon(Some(&paintable), 0, 0);
+
+                        Some(gdk::ContentProvider::for_value(&DynamicIndexValue(index.clone()).to_value()))
+                    } else {
+                        None
+                    }
+                }
+            },
+
+            add_controller = gtk::DropTarget {
+                set_actions: gdk::DragAction::MOVE,
+                set_types: &[DynamicIndexValue::static_type()],
+
+                connect_enter[root = root.downgrade()] => move |_, _, _| {
+                    if let Some(root) = root.upgrade() {
+                        root.set_opacity(0.5);
+                    }
+                    gdk::DragAction::MOVE
+                },
+
+                connect_leave[root = root.downgrade()] => move |_| {
+                    if let Some(root) = root.upgrade() {
+                        root.set_opacity(1.0);
                     }
                 },
 
-                add_controller = gtk::DropTarget {
-                    set_actions: gdk::DragAction::MOVE,
-                    set_types: &[DynamicIndexValue::static_type()],
+                connect_drop[root = root.downgrade(), index, sender] => move |_, value, _, _| {
+                    if let Some(root) = root.upgrade() {
+                        root.set_opacity(1.0);
+                    }
 
-                    connect_enter[root = root.downgrade()] => move |_, _, _| {
-                        if let Some(root) = root.upgrade() {
-                            root.set_opacity(0.5);
-                        }
-                        gdk::DragAction::MOVE
-                    },
+                    if let Ok(DynamicIndexValue(source_index)) = value.get::<DynamicIndexValue>() {
+                        sender.output(GraphsPageMsg::SwapPlots(index.clone(), source_index)).unwrap();
+                    }
 
-                    connect_leave[root = root.downgrade()] => move |_| {
-                        if let Some(root) = root.upgrade() {
-                            root.set_opacity(1.0);
-                        }
-                    },
-
-                    connect_drop[root = root.downgrade(), index, sender] => move |_, value, _, _| {
-                        if let Some(root) = root.upgrade() {
-                            root.set_opacity(1.0);
-                        }
-
-                        if let Ok(DynamicIndexValue(source_index)) = value.get::<DynamicIndexValue>() {
-                            sender.output(GraphsPageMsg::SwapPlots(index.clone(), source_index)).unwrap();
-                        }
-
-                        true
-                    },
+                    true
                 },
             },
         },
@@ -225,17 +224,11 @@ impl relm4::factory::FactoryComponent for PlotComponent {
             }
         }
 
-        let print_extra_info = BoolBinding::new(false);
-        print_extra_info.connect_value_notify(move |_| {
-            sender.input(PlotComponentMsg::Redraw);
-        });
-
         Self {
             stats,
             plots_per_row: init.plots_per_row,
             data: init.data,
             edit_mode: init.edit_mode,
-            print_extra_info,
             time_period: init.time_period,
             legend: FactoryVecDeque::builder().launch_default().detach(),
         }
@@ -289,22 +282,12 @@ impl PlotComponent {
             .filter_map(|(i, (stat, data))| {
                 let value = data.last()?.1;
 
-                let (peak, avg) = if self.print_extra_info.value() {
-                    let peak = data
-                        .iter()
-                        .map(|(_, value)| *value)
-                        .reduce(f64::max)
-                        .unwrap_or_default();
-                    let avg = data.iter().map(|(_, value)| *value).sum::<f64>() / data.len() as f64;
-
-                    (Some(peak), Some(avg))
-                } else {
-                    (None, None)
-                };
-
                 Some(LegendLabel {
-                    text: fmt_stat(value, stat, peak, avg).into(),
-                    color: colors.data_color(i),
+                    text: fmt_stat(value, stat).into(),
+                    swatch: LegendSwatch {
+                        color: colors.accent,
+                        dashes: series_dashes(i),
+                    },
                 })
             })
             .collect::<Vec<LegendLabel>>();
@@ -318,7 +301,10 @@ impl PlotComponent {
 
             labels.push(LegendLabel {
                 text,
-                color: colors.throttling,
+                swatch: LegendSwatch {
+                    color: colors.throttling,
+                    dashes: None,
+                },
             })
         }
 
@@ -335,6 +321,15 @@ impl PlotComponent {
                 legend.send(i, LegendEntryMsg::SetLabel(label));
             }
         }
+    }
+
+    fn top_values(&self) -> String {
+        let data = self.data.read().unwrap();
+
+        y_limits(&data.get_series(&self.selected_stats()).collect_vec())
+            .into_iter()
+            .map(|(unit, limit)| format!("{limit}{unit}"))
+            .join(" / ")
     }
 
     fn get_cursor(&self) -> Option<gdk::Cursor> {

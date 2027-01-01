@@ -168,7 +168,6 @@ reset-all-config = Réinitialiser toute la configuration
 stats-update-interval = Intervalle de mise à jour (ms)
 reconnecting-to-daemon = Connexion au service perdue, reconnexion...
 daemon-connection-lost = Connexion perdue
-plot-show-detailed-info = Afficher les détails
 temperature-sensor = Capteur de température
 spindown-delay = Délai avant ralentissement (ms)
 spindown-delay-tooltip = Durée pendant laquelle le GPU doit maintenir une valeur de température faible avant de ralentir le ventilateur

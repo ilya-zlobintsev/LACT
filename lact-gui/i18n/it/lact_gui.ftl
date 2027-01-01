@@ -164,7 +164,6 @@ remove-rule = Rimuovi Regola
 default-profile = Predefinito
 reconnecting-to-daemon = Connessione al servizio persa, riconnnessione in corso...
 daemon-connection-lost = Connessione Persa
-plot-show-detailed-info = Mostra informazioni dettagliate
 generate-debug-snapshot = Genera Snapshot Di Debug
 dump-vbios = Esporta VBIOS
 reset-all-config = Ripristina Tutte Le Configurazioni

@@ -156,7 +156,6 @@ export-csv = Ekspor sebagai CSV
 edit-graph-sensors = Edit Sensor Grafik
 reconnecting-to-daemon = Koneksi layanan terputus, menyambungkan kembali...
 daemon-connection-lost = Koneksi Terputus
-plot-show-detailed-info = Tampilkan info terperinci
 settings-profile = Profil Pengaturan
 auto-switch-profiles = Alihkan secara otomatis
 add-profile = Tambah profil baru

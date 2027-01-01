@@ -252,7 +252,6 @@ service-autostart-disable = Atspējot arī automātisko palaišanu
 version-mismatch-description =
     Saskarnes un dēmona versijas nesakrīt ({ $gui_version }-{ $gui_commit } pret { $daemon_version }-{ $daemon_commit })!
     Ja LACT ir atjaunināts, pakalpojums jārestartē.
-plot-show-detailed-info = Rādīt detalizētu informāciju
 display-title = Displejs { $identifier }
 display-manufacturer = Ražotājs
 display-product-code = Produkta kods

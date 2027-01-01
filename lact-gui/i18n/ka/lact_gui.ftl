@@ -111,7 +111,6 @@ add-profile = ახალი პროფილის დამატება
 profile-copy-from = პარამეტრების კოპირება საიდან:
 export-to-file = გატანა ფაილში
 profile-rule-gamemode-tab = თამაშის რეჟიმი აქტიურია
-plot-show-detailed-info = დეტალური ინფორმაციის ჩვენება
 generate-debug-snapshot = გამართვის სწრაფი ასლის გენერაცია
 reset-all-config = კონფიგურაციის სრული ჩამოყრა
 stats-update-interval = განახლების ინტერვალი (მწმ)

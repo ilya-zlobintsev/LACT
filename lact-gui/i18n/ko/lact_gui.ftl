@@ -178,7 +178,6 @@ daemon-connection-lost = 연결 끊김
 version-mismatch-description =
     GUI 및 데몬 간 버전이 일치하지 않음 ({ $gui_version }-{ $gui_commit } vs { $daemon_version }-{ $daemon_commit })!
     만약 LACT를 최신화한 경우, 서비스를 다시 시작해야 합니다.
-plot-show-detailed-info = 상세 정보 표시
 settings-profile = 설정 프로파일
 auto-switch-profiles = 자동 전환
 add-profile = 새 프로파일 추가
