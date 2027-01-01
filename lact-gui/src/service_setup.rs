@@ -9,7 +9,6 @@ use anyhow::{Context as _, anyhow};
 use i18n_embed_fl::fl;
 use lact_client::DaemonClient;
 use lact_schema::{SystemInfo, VersionInfo};
-use relm4::binding::{BoolBinding, ConnectBinding as _};
 use relm4::{
     AsyncComponentSender, RelmWidgetExt,
     css::{self, ERROR, SUCCESS, WARNING},
@@ -27,8 +26,6 @@ pub struct ServiceSetupDialog {
     unit_proxy: UnitProxy<'static>,
     service_logs: gtk::TextBuffer,
     service_state: String,
-    autostart_on_start: BoolBinding,
-    autostart_on_stop: BoolBinding,
     setup_error: Option<anyhow::Error>,
 }
 
@@ -42,9 +39,9 @@ pub struct ServiceSetupDialogParams {
 #[derive(Debug)]
 pub enum ServiceSetupDialogMsg {
     Reconnect,
-    StartService,
+    StartService { enable: bool },
     RestartService,
-    StopService,
+    StopService { disable: bool },
     Close,
 }
 
@@ -197,42 +194,47 @@ impl AsyncComponent for ServiceSetupDialog {
                         set_hexpand: true,
                         set_halign: gtk::Align::End,
 
-                        gtk::CheckButton {
-                            set_label: Some(&fl!(I18N, "service-autostart")),
-                            bind: &model.autostart_on_start,
-
-                            #[watch]
-                            set_visible: model.service_state != systemd::UNIT_STATE_ACTIVE,
-                        },
-
-                        gtk::Button {
-                            set_label: &fl!(I18N, "service-start"),
-                            connect_clicked => ServiceSetupDialogMsg::StartService,
-                            add_css_class: "suggested-action",
-
-                            #[watch]
-                            set_visible: model.service_state != systemd::UNIT_STATE_ACTIVE,
-                        },
-
-                        gtk::CheckButton {
-                            set_label: Some(&fl!(I18N, "service-autostart-disable")),
-                            bind: &model.autostart_on_stop,
-
-                            #[watch]
-                            set_visible: model.service_state == systemd::UNIT_STATE_ACTIVE,
-                        },
-
-                        gtk::Button {
-                            set_label: &fl!(I18N, "service-stop"),
-                            connect_clicked => ServiceSetupDialogMsg::StopService,
-
-                            #[watch]
-                            set_visible: model.service_state == systemd::UNIT_STATE_ACTIVE,
-                        },
-
                         gtk::Button {
                             set_label: &fl!(I18N, "service-restart"),
                             connect_clicked => ServiceSetupDialogMsg::RestartService,
+
+                            #[watch]
+                            set_class_active: ("suggested-action", model.version_mismatched()),
+                        },
+
+                        adw::SplitButton {
+                            set_label: &fl!(I18N, "service-enable"),
+                            connect_clicked => ServiceSetupDialogMsg::StartService { enable: true },
+                            add_css_class: "suggested-action",
+
+                            #[wrap(Some)]
+                            set_popover = &gtk::Popover {
+                                gtk::Button {
+                                    set_label: &fl!(I18N, "service-start-once"),
+                                    connect_clicked => ServiceSetupDialogMsg::StartService { enable: false },
+                                    add_css_class: "flat",
+                                },
+                            },
+
+                            #[watch]
+                            set_visible: model.service_state != systemd::UNIT_STATE_ACTIVE,
+                        },
+
+                        adw::SplitButton {
+                            set_label: &fl!(I18N, "service-disable"),
+                            connect_clicked => ServiceSetupDialogMsg::StopService { disable: true },
+
+                            #[wrap(Some)]
+                            set_popover = &gtk::Popover {
+                                gtk::Button {
+                                    set_label: &fl!(I18N, "service-stop-once"),
+                                    connect_clicked => ServiceSetupDialogMsg::StopService { disable: false },
+                                    add_css_class: "flat",
+                                },
+                            },
+
+                            #[watch]
+                            set_visible: model.service_state == systemd::UNIT_STATE_ACTIVE,
                         },
                     },
                 },
@@ -282,8 +284,6 @@ impl AsyncComponent for ServiceSetupDialog {
             connection_status,
             manager_proxy: params.manager_proxy,
             unit_proxy: params.unit_proxy,
-            autostart_on_start: BoolBinding::new(true),
-            autostart_on_stop: BoolBinding::new(true),
             service_logs: gtk::TextBuffer::builder()
                 .text(service_logs_handle.await.unwrap())
                 .build(),
@@ -318,9 +318,9 @@ impl ServiceSetupDialog {
     ) -> anyhow::Result<()> {
         match msg {
             ServiceSetupDialogMsg::Reconnect => (),
-            ServiceSetupDialogMsg::StartService => {
+            ServiceSetupDialogMsg::StartService { enable } => {
                 // Note: this order is important, doing it the other way around causes 2 polkit prompts
-                if self.autostart_on_start.value() {
+                if enable {
                     self.manager_proxy
                         .enable_unit_files(&[UNIT_NAME], false, true)
                         .await
@@ -335,8 +335,8 @@ impl ServiceSetupDialog {
             ServiceSetupDialogMsg::RestartService => {
                 self.unit_proxy.restart(START_MODE_REPLACE).await?;
             }
-            ServiceSetupDialogMsg::StopService => {
-                if self.autostart_on_stop.value() {
+            ServiceSetupDialogMsg::StopService { disable } => {
+                if disable {
                     self.manager_proxy
                         .disable_unit_files(&[UNIT_NAME], false)
                         .await
