@@ -304,6 +304,19 @@ impl Config {
         }
     }
 
+    /// Rebind saved GPU settings when the same physical device moves to a
+    /// different PCI slot, as a detachable eGPU does between USB4 ports.
+    /// Exact IDs always win. A hardware identity must resolve to exactly one
+    /// live controller, so two identical cards never inherit each other's
+    /// settings.
+    pub fn rebind_gpu_ids(&mut self, live_ids: &[String]) -> bool {
+        let mut changed = rebind_gpu_map(&mut self.gpus, live_ids);
+        for profile in self.profiles.values_mut() {
+            changed |= rebind_gpu_map(&mut profile.gpus, live_ids);
+        }
+        changed
+    }
+
     /// Get a specific profile
     pub fn profile(&self, profile: &str) -> anyhow::Result<&Profile> {
         self.profiles
@@ -325,6 +338,66 @@ impl Config {
         self.profiles.clear();
         self.current_profile = None;
     }
+}
+
+fn rebind_gpu_map(gpus: &mut IndexMap<String, GpuConfig>, live_ids: &[String]) -> bool {
+    let stale_ids = gpus
+        .keys()
+        .filter(|id| !live_ids.contains(id))
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut changed = false;
+
+    for stale_id in stale_ids {
+        let Some(hardware_id) = gpu_hardware_id(&stale_id) else {
+            continue;
+        };
+        let mut matches = live_ids.iter().filter(|live_id| {
+            gpu_hardware_id(live_id)
+                .is_some_and(|live_hardware_id| live_hardware_id.eq_ignore_ascii_case(hardware_id))
+        });
+        let Some(live_id) = matches.next() else {
+            continue;
+        };
+        if matches.next().is_some() || gpus.contains_key(live_id) {
+            continue;
+        }
+
+        let index = gpus
+            .get_index_of(&stale_id)
+            .expect("stale id came from this map");
+        let settings = gpus
+            .shift_remove(&stale_id)
+            .expect("stale id came from this map");
+        gpus.shift_insert(index, live_id.clone(), settings);
+        info!("rebound GPU configuration from {stale_id} to {live_id}");
+        changed = true;
+    }
+
+    changed
+}
+
+fn gpu_hardware_id(id: &str) -> Option<&str> {
+    let (hardware_id, slot) = id.rsplit_once('-')?;
+    let hardware_fields = hardware_id.split([':', '-']).collect::<Vec<_>>();
+    if hardware_fields.len() != 4
+        || hardware_fields
+            .iter()
+            .any(|field| field.len() != 4 || !field.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
+        return None;
+    }
+
+    let slot_fields = slot.split([':', '.']).collect::<Vec<_>>();
+    if slot_fields.len() != 4
+        || slot_fields
+            .iter()
+            .any(|field| field.is_empty() || !field.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
+        return None;
+    }
+
+    Some(hardware_id)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -495,10 +568,10 @@ mod tests {
         FanControlMode, NvidiaVfPoint, PmfwOptions,
         config::{
             ClocksConfiguration, CurvePoint, FanControlSettings, FanCurve, GpuConfig,
-            NvidiaCurvePoint,
+            NvidiaCurvePoint, Profile, ProfileHooks,
         },
     };
-    use std::collections::BTreeMap;
+    use std::{collections::BTreeMap, rc::Rc};
 
     #[test]
     fn vf_curve_migrated_to_offsets() {
@@ -594,6 +667,57 @@ mod tests {
 
         let deserialized_config: Config = serde_norway::from_str(example_config).unwrap();
         assert_yaml_snapshot!(deserialized_config);
+    }
+
+    #[test]
+    fn rebinds_a_unique_gpu_after_only_its_pci_slot_changes() {
+        let stale = "10DE:2704-1462:5110-0000:63:00.0";
+        let live = "10de:2704-1462:5110-0000:03:00.0".to_owned();
+        let settings = GpuConfig {
+            power_cap: Some(300.0),
+            ..Default::default()
+        };
+        let mut config = Config {
+            gpus: IndexMap::from([(stale.to_owned(), settings.clone())]),
+            profiles: IndexMap::from([(
+                Rc::from("compute"),
+                Profile {
+                    gpus: IndexMap::from([(stale.to_owned(), settings.clone())]),
+                    rule: None,
+                    hooks: ProfileHooks::default(),
+                },
+            )]),
+            ..Default::default()
+        };
+
+        assert!(config.rebind_gpu_ids(std::slice::from_ref(&live)));
+        assert_eq!(config.gpus.get(&live), Some(&settings));
+        assert!(!config.gpus.contains_key(stale));
+        assert_eq!(config.profiles["compute"].gpus.get(&live), Some(&settings));
+        assert!(!config.profiles["compute"].gpus.contains_key(stale));
+        assert!(!config.rebind_gpu_ids(std::slice::from_ref(&live)));
+    }
+
+    #[test]
+    fn does_not_rebind_an_ambiguous_or_different_gpu() {
+        let stale = "10DE:2704-1462:5110-0000:63:00.0";
+        let settings = GpuConfig {
+            power_cap: Some(300.0),
+            ..Default::default()
+        };
+        let mut config = Config {
+            gpus: IndexMap::from([(stale.to_owned(), settings.clone())]),
+            ..Default::default()
+        };
+        let ambiguous = vec![
+            "10DE:2704-1462:5110-0000:03:00.0".to_owned(),
+            "10DE:2704-1462:5110-0000:64:00.0".to_owned(),
+        ];
+
+        assert!(!config.rebind_gpu_ids(&ambiguous));
+        assert_eq!(config.gpus.get(stale), Some(&settings));
+        assert!(!config.rebind_gpu_ids(&["10DE:2704-1462:0001-0000:03:00.0".to_owned()]));
+        assert_eq!(config.gpus.get(stale), Some(&settings));
     }
 
     #[test]
