@@ -31,8 +31,13 @@ pub struct GameModeConnector {
 
 impl GameModeConnector {
     pub fn new(process_list: &ProfileProcessMap) -> Option<Self> {
-        let flatbox = *IS_FLATBOX;
-        let program_name = if flatbox { "nsenter" } else { "sudo" };
+        let mut prefix: Vec<OsString> = Vec::new();
+        let program_name = if *IS_FLATBOX {
+            prefix.extend(["--target", "1", "--all", "--", "setpriv"].map(OsString::from));
+            "nsenter"
+        } else {
+            "setpriv"
+        };
 
         let mut args_sets = BTreeMap::new();
 
@@ -66,24 +71,13 @@ impl GameModeConnector {
 
                 info!("connecting to gamemode with '{dbus_addr_env}'");
 
-                // sudo-rs refuses to run with no_new_privs set by Flatbox.
-                let mut base_args: Vec<OsString> = if flatbox {
-                    vec![
-                        "--target".into(),
-                        "1".into(),
-                        "--all".into(),
-                        "--".into(),
-                        "setpriv".into(),
-                        format!("--reuid={gamemode_uid}").into(),
-                        format!("--regid={}", metadata.gid()).into(),
-                        "--clear-groups".into(),
-                        "--".into(),
-                        "env".into(),
-                    ]
-                } else {
-                    vec!["-u".into(), format!("#{gamemode_uid}").into()]
-                };
+                let mut base_args = prefix.clone();
                 base_args.extend_from_slice(&[
+                    format!("--reuid={gamemode_uid}").into(),
+                    format!("--regid={}", metadata.gid()).into(),
+                    "--clear-groups".into(),
+                    "--".into(),
+                    "env".into(),
                     dbus_addr_env.into(),
                     "busctl".into(),
                     "--user".into(),

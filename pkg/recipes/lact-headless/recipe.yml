@@ -12,10 +12,10 @@ metadata:
   conflicts: [ lact ]
   depends:
     all: [ hwdata, vulkan-tools, clinfo ]
-    debian-13+ubuntu-2404+ubuntu-2604: [ libdrm-amdgpu1, libdrm2 ]
-    fedora-44+fedora-45+rhel-8+rhel-9: [ libdrm ]
-    arch: [ libdrm, ocl-icd ]
-    opensuse-tumbleweed: [ libdrm ]
+    debian-13+ubuntu-2404+ubuntu-2604: [ libdrm-amdgpu1, libdrm2, util-linux ]
+    fedora-44+fedora-45+rhel-8+rhel-9: [ libdrm, /usr/bin/setpriv ]
+    arch: [ libdrm, ocl-icd, util-linux ]
+    opensuse-tumbleweed: [ libdrm, /usr/bin/setpriv ]
   build_depends:
     all: [ curl, make, clang, git, vulkan-tools, clinfo ]
     debian-13+ubuntu-240+ubuntu-26044: [ pkg-config, build-essential, libdrm-dev, dbus ]
