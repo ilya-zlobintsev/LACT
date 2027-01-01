@@ -42,8 +42,8 @@ bitflags = "2.13.2"
 pciid-parser = { version = "0.8", features = ["serde"] }
 zbus = { workspace = true }
 zbus_polkit = { version = "6.0.0", default-features = false, features = ["tokio"] }
-libdrm_amdgpu_sys = { version = "0.9.0", default-features = false, features = [
-    "dynamic_loading",
+libdrm_amdgpu_sys = { version = "0.10.0", default-features = false, features = [
+    "ioctl",
 ] }
 tar = "0.4.46"
 libflate = "2.3.2"

@@ -51,7 +51,7 @@ amd-cache-desc = {$size} L{$level} {$types} cache { $shared ->
 }
 nvidia-cache-desc = {$size} L{$level}
 cache-data = Data
-cache-instruction = Data
+cache-instruction = Instruction
 cache-cpu = CPU
 pcie-speed = PCIe Link Speed
 

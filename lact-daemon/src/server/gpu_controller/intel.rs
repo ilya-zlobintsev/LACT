@@ -15,13 +15,13 @@ use amdgpu_sysfs::{gpu_handle::power_profile_mode::PowerProfileModesTable, hw_mo
 use anyhow::{Context, Error, anyhow, bail, ensure};
 use futures::future::LocalBoxFuture;
 use indexmap::IndexMap;
+use lact_schema::TemperatureKey;
 use lact_schema::{
     ClocksInfo, ClocksTable, ClockspeedStats, DeviceApiInfo, DeviceFlag, DeviceInfo, DeviceStats,
     DeviceType, DrmInfo, FanControlMode, FanStats, IntelClocksTable, LinkInfo, PowerState,
     PowerStates, PowerStats, ProcessList, ProcessUtilizationType, TemperatureEntry, VoltageStats,
     VramStats, config::GpuConfig,
 };
-use lact_schema::{FanControlMode::Static, TemperatureKey};
 use lact_schema::{FanCurveMap, config::FanCurve};
 use std::{
     borrow::Cow,
@@ -30,6 +30,7 @@ use std::{
     fmt::{self, Display},
     fs,
     io::{BufRead, BufReader, ErrorKind},
+    num::NonZeroU8,
     path::{Path, PathBuf},
     str::FromStr,
     time::Instant,
@@ -279,6 +280,24 @@ impl IntelGpuController {
         self.write_file(path, contents)
     }
 
+    // copied from read_hwmon_files
+    fn count_hwmon_files(&self, prefix: &str, suffix: &str) -> u32 {
+        let mut files: u32 = 0;
+        self.hwmon_path.as_ref().and_then(|hwmon_path| {
+            let entries = fs::read_dir(hwmon_path).ok()?;
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str()
+                    && name.starts_with(prefix)
+                    && name.ends_with(suffix)
+                {
+                    files += 1;
+                }
+            }
+            Some(hwmon_path)
+        });
+        files
+    }
+
     #[allow(
         clippy::cast_precision_loss,
         clippy::cast_sign_loss,
@@ -495,18 +514,10 @@ impl IntelGpuController {
         self.match_hwmon_files(&["pwm1"]).next().is_some()
     }
 
+    #[allow(clippy::cast_possible_truncation)]
     fn get_hwmon_controllable_points_amount(&self) -> u8 {
-        self.read_hwmon_files::<String>("pwm1_", "_pwm")
-            .count()
-            .try_into()
-            .expect("invalid amount of curve points")
+        self.count_hwmon_files("pwm1_", "_pwm") as u8
     }
-
-    // if we need the exact fan curve in the future
-    /* fn get_hwmon_fan_curve(&self) -> Option<FanCurveMap> {
-        let points: Vec<(i32, f32)> = self.get_hwmon_fan_curve_points()?;
-        Some(points.into_iter().collect())
-    } */
 
     fn get_hwmon_fan_curve_points(&self) -> Option<Vec<(i32, f32)>> {
         let amount: u8 = self.get_hwmon_controllable_points_amount();
@@ -524,16 +535,12 @@ impl IntelGpuController {
             #[allow(clippy::cast_precision_loss)]
             let pwm: f32 = self
                 .read_hwmon_file(&[&*pwm_file], false)
-                .map(|value: u64| value as f32)
-                .context("Could not read the curve")
-                .unwrap();
+                .map(|value: u64| value as f32)?;
 
             #[allow(clippy::cast_possible_truncation)]
             let temp: i32 = self
                 .read_hwmon_file(&[&*temp_file], false)
-                .map(|value: u64| value as i32)
-                .context("Could not read the curve")
-                .unwrap();
+                .map(|value: u64| value as i32)?;
 
             points.push((temp / 1000, pwm / 255.0));
         }
@@ -541,16 +548,9 @@ impl IntelGpuController {
         Some(points)
     }
 
-    fn get_truncated_hwmon_fan_curve(&self, config: Option<&GpuConfig>) -> Option<FanCurveMap> {
+    fn get_truncated_hwmon_fan_curve(&self, gpu_config: Option<&GpuConfig>) -> Option<FanCurveMap> {
         let mut points: Vec<(i32, f32)> = self.get_hwmon_fan_curve_points()?;
-
-        if self.get_hwmon_fan_control_mode() == Some(Static) {
-            let single_point: [(i32, f32); 1] = [*points.first()?];
-            return Some(single_point.into_iter().collect());
-        }
-
-        points = truncate_effective_curve(points, config);
-
+        points = truncate_effective_curve(points, gpu_config);
         Some(points.into_iter().collect())
     }
 
@@ -560,37 +560,35 @@ impl IntelGpuController {
             .map(|speed: u64| speed as f32 / 255.0)
     }
 
-    fn get_hwmon_fan_control_mode(&self) -> Option<FanControlMode> {
+    fn get_hwmon_fan_control_mode(&self, gpu_config: Option<&GpuConfig>) -> Option<FanControlMode> {
         let mode: u64 = self.read_hwmon_file(&["pwm1_enable"], false)?;
         match mode {
             0 => Some(FanControlMode::Static),
             1 => {
-                let mut pwm_files = self
-                    .read_hwmon_files::<String>("pwm1_", "_pwm")
-                    .map(|(pwm, _)| pwm);
-                match pwm_files.next() {
-                    None => Some(FanControlMode::Static),
-                    Some(first) => {
-                        if pwm_files.all(|pwm: String| first == pwm) {
-                            //when you set a static speed, the xe driver will set your table points to the same pwm; if one is different, then we are in a curve
-                            return Some(FanControlMode::Static);
-                        }
-                        Some(FanControlMode::Curve)
-                    }
+                let curve = self.get_truncated_hwmon_fan_curve(gpu_config)?;
+
+                // This can be either a curve or a static speed, check from the config
+                if curve.len() == 1 {
+                    let mode = gpu_config
+                        .filter(|config| config.fan_control_enabled)
+                        .and_then(|config| config.fan_control_settings.as_ref())
+                        .map_or(FanControlMode::Static, |settings| settings.mode);
+
+                    Some(mode)
+                } else {
+                    Some(FanControlMode::Curve)
                 }
             }
             _ => None,
         }
     }
 
+    #[allow(clippy::cast_possible_truncation)]
     fn get_hwmon_fans_amount(&self) -> u8 {
-        self.read_hwmon_files::<String>("fan", "_input")
-            .count()
-            .try_into()
-            .expect("too many fan curve points")
+        self.count_hwmon_files("fan", "_input") as u8
     }
 
-    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+    #[allow(clippy::cast_possible_truncation)]
     fn apply_fan_curve(&self, curve: &FanCurve) -> Result<(), Error> {
         ensure!(
             self.has_fan_control(),
@@ -607,48 +605,71 @@ impl IntelGpuController {
                 .context("Could not enable manual fan control")?;
         }
 
-        for (i, (temperature, speed)) in curve.0.iter().enumerate() {
-            let point = i + 1;
-            let pwm = (*speed * 255.0) as u8;
-            let temp = *temperature * 1000;
-
-            for fan_index in 1..=fans {
-                self.write_hwmon_file(
-                    &[&format!("pwm{fan_index}_auto_point{point}_temp")],
-                    &temp.to_string(),
-                )
-                .context("Could not set the temperature for a point in the curve")?;
-                self.write_hwmon_file(
-                    &[&format!("pwm{fan_index}_auto_point{point}_pwm")],
-                    &pwm.to_string(),
-                )
-                .context("Could not set the RPM for a point in the curve")?;
-            }
+        for (point, (temperature, speed)) in curve.0.iter().enumerate() {
+            let point = NonZeroU8::new((point + 1) as u8).expect("Always positive");
+            let temperature = u32::try_from(*temperature).context("Temp must be positive")?;
+            self.set_hwmon_fan_curve_point(point, temperature, *speed, fans)?;
         }
 
-        let last_point: Option<(&i32, &f32)> = curve.0.iter().last();
-        let points_amount: usize = self.get_hwmon_controllable_points_amount() as usize;
+        if curve.0.len() == 1 {
+            let last_point = curve.0.iter().next().unwrap();
+            let temperature = u32::try_from(*last_point.0).context("Temp must be positive")?;
 
-        if let Some(last_point) = last_point
-            && curve.0.len() < points_amount
-        {
-            for (point, index) in std::iter::zip(curve.0.len() + 1..=points_amount, 1..) {
-                let pwm = (*last_point.1 * 255.0) as u8;
-                let temp = (f64::from(*last_point.0) * 1000.0) as i32 + (index * 1000); //it looks like the xe driver does not accept points with the same temperature or less than 1C apart, so we make the points be 1C from each other
+            // the xe driver needs at least 2 points
+            self.set_hwmon_fan_curve_point(
+                2.try_into().unwrap(),
+                temperature + 1,
+                *last_point.1,
+                fans,
+            )?;
+            self.set_hwmon_fan_curve_point(3.try_into().unwrap(), 0, 0.0, fans)?;
+        } else if (curve.0.len() as u8) < self.get_hwmon_controllable_points_amount() {
+            // setting a point's speed and temperature to 0 disables all points after that
+            let point = NonZeroU8::new(curve.0.len() as u8 + 1).expect("Always positive");
+            self.set_hwmon_fan_curve_point(point, 0, 0.0, fans)?;
+        }
 
-                for fan_index in 1..=fans {
-                    self.write_hwmon_file(
-                        &[&format!("pwm{fan_index}_auto_point{point}_temp")],
-                        &temp.to_string(),
-                    )
-                    .context("Could not set the temperature for a point in the curve")?;
-                    self.write_hwmon_file(
-                        &[&format!("pwm{fan_index}_auto_point{point}_pwm")],
-                        &pwm.to_string(),
-                    )
-                    .context("Could not set the RPM for a point in the curve")?;
-                }
-            }
+        Ok(())
+    }
+
+    /// A frontend method to set a fan curve point.
+    /// The inputs are in the LACT form.
+    ///
+    /// The `point` is the point index;
+    /// the `temperature` is the temperature to set, in degrees Celsius;
+    /// the `speed` is a float from 0 to 1, where 1 mean full speed;
+    /// the `fans` is for how many fans you want to apply the curve
+    #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+    fn set_hwmon_fan_curve_point(
+        &self,
+        point: NonZeroU8,
+        temperature: u32,
+        speed: f32,
+        fans: u8,
+    ) -> Result<(), Error> {
+        if speed < 0.0 {
+            bail!("The speed can not be negative");
+        }
+
+        let temp: u32 = temperature * 1000;
+        let pwm: u8 = (speed * 255.0) as u8;
+
+        for fan_index in 1..=fans {
+            debug!(
+                "Writing speed {}, temperature {}, to fan index {}, curve point {}",
+                pwm, temp, fan_index, point
+            );
+
+            self.write_hwmon_file(
+                &[&format!("pwm{fan_index}_auto_point{point}_temp")],
+                &temp.to_string(),
+            )
+            .context("Could not set the temperature for a point in the curve")?;
+            self.write_hwmon_file(
+                &[&format!("pwm{fan_index}_auto_point{point}_pwm")],
+                &pwm.to_string(),
+            )
+            .context("Could not set the RPM for a point in the curve")?;
         }
 
         Ok(())
@@ -849,7 +870,9 @@ impl GpuController for IntelGpuController {
                         }
                     }
                 }
-            } else if self.has_fan_control() && self.get_hwmon_fan_control_mode().is_some() {
+            } else if self.has_fan_control()
+                && self.get_hwmon_fan_control_mode(Some(config)).is_some()
+            {
                 let fans: u8 = self.get_hwmon_fans_amount();
 
                 for fan_index in 1..=fans {
@@ -898,8 +921,8 @@ impl GpuController for IntelGpuController {
                 .map(|value| u32::try_from(value).unwrap_or(u32::MAX)),
             curve: self.get_truncated_hwmon_fan_curve(gpu_config),
             static_speed: self.get_hwmon_fan_static_speed(),
-            control_mode: self.get_hwmon_fan_control_mode(),
-            control_enabled: self.get_hwmon_fan_control_mode().is_some(),
+            control_mode: self.get_hwmon_fan_control_mode(gpu_config),
+            control_enabled: self.get_hwmon_fan_control_mode(gpu_config).is_some(),
             speed_max: self.get_hwmon_fan_max_speed(),
             ..Default::default()
         };
@@ -1023,34 +1046,56 @@ impl GpuController for IntelGpuController {
     }
 }
 
+/// Truncates the given hwmon fan curve into a more readable curve.
+///
+/// - If the hwmon has 2 effective points, and they are the same speed and 1C and 2C, we return only the first point
+/// - Otherwise, truncates the curve to the number of points that are set in the config (without the padded one)
+///
+/// We also remove disabled points (points that the speed and temperature are both 0).
+///
+/// Examples (temperature, speed):
+///
+/// | Input | Output |
+/// | --- | --- |
+/// | (0, 0) (0, 0) (0, 0) | (0, 0) |
+/// | (1, 0.5) (2, 0.5) (0, 0) (0, 0) | (1, 0.5) |
+/// | (20, 0.3) (30, 0.4) (35, 0.5) (0, 0) | (20, 0.3) (30, 0.4) (35, 0.5) |
+/// | (30, 0.3) (31, 0.3) (0, 0) | (30, 0.3) |
 #[allow(clippy::float_cmp)]
 fn truncate_effective_curve(
     mut all_points: Vec<(i32, f32)>,
-    config: Option<&GpuConfig>,
+    gpu_config: Option<&GpuConfig>,
 ) -> Vec<(i32, f32)> {
-    let Some(&(_, last_speed)) = all_points.last() else {
-        return all_points;
-    };
-
-    let Some(prev_from_last) = all_points
-        .iter()
-        .rposition(|(_, speed)| *speed != last_speed)
-    else {
-        return all_points;
-    };
-    let mut effective_len = prev_from_last + 2;
-
-    if let Some(config) = config
-        && let Some(fan_settings) = &config.fan_control_settings
-        && let Some(curve) = &fan_settings.curve
-        && !curve.0.is_empty()
-        && curve.0.len() > effective_len
+    if let [(1, first), (2, second), (0, 0.0), ..] = all_points.as_slice()
+        && *first == *second
     {
-        effective_len = curve.0.len();
+        return vec![all_points[0]];
     }
 
-    all_points.truncate(effective_len);
+    all_points = truncate_disabled_curve_points(all_points);
+
+    let user_curve = gpu_config
+        .filter(|config| config.fan_control_enabled)
+        .and_then(|config| config.fan_control_settings.as_ref())
+        .filter(|settings| settings.mode == FanControlMode::Curve)
+        .and_then(|settings| settings.curve.as_ref());
+
+    if let Some(user_curve) = user_curve {
+        all_points.truncate(user_curve.0.len());
+    }
+
     all_points
+}
+
+fn truncate_disabled_curve_points(mut points: Vec<(i32, f32)>) -> Vec<(i32, f32)> {
+    while let Some(&(temp, speed)) = points.last() {
+        if temp == 0 && speed == 0.0 {
+            points.pop();
+        } else {
+            break;
+        }
+    }
+    points
 }
 
 #[derive(Clone, Copy)]
@@ -1083,11 +1128,10 @@ impl fmt::Display for FrequencyType {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use super::{DRM_ENGINES, DRM_VRAM_KEYS};
     use crate::server::gpu_controller::{
-        common::fdinfo::parse_fdinfo, intel::truncate_effective_curve,
+        common::fdinfo::parse_fdinfo, intel::truncate_disabled_curve_points,
+        intel::truncate_effective_curve,
     };
     use lact_schema::{
         ProcessUtilizationType,
@@ -1195,10 +1239,97 @@ drm-engine-capacity-ccs:        4\
                     (50, 0.2),
                     (60, 0.7),
                     (80, 1.0),
-                    (81, 1.0),
-                    (82, 1.0)
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0)
                 ],
-                None
+                Some(&GpuConfig {
+                    fan_control_settings: Some(FanControlSettings {
+                        curve: Some(FanCurve(
+                            [(40, 0.0), (50, 0.2), (60, 0.7), (80, 1.0)].into()
+                        )),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+            )
+        );
+
+        assert_eq!(
+            vec![(1, 0.3)],
+            truncate_effective_curve(
+                vec![
+                    (1, 0.3),
+                    (2, 0.3),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                ],
+                Some(&GpuConfig {
+                    fan_control_settings: Some(FanControlSettings {
+                        curve: Some(FanCurve([(30, 0.3)].into())),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+            )
+        );
+
+        assert_eq!(
+            vec![(1, 0.3), (2, 0.4)],
+            truncate_effective_curve(
+                vec![
+                    (1, 0.3),
+                    (2, 0.4),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                ],
+                Some(&GpuConfig {
+                    fan_control_settings: Some(FanControlSettings {
+                        curve: Some(FanCurve([(1, 0.3), (2, 0.4)].into())),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+            )
+        );
+
+        assert_eq!(
+            vec![(20, 0.3), (21, 0.3)],
+            truncate_effective_curve(
+                vec![
+                    (20, 0.3),
+                    (21, 0.3),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                ],
+                Some(&GpuConfig {
+                    fan_control_settings: Some(FanControlSettings {
+                        curve: Some(FanCurve([(20, 0.3), (21, 0.3)].into())),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
             )
         );
 
@@ -1211,22 +1342,35 @@ drm-engine-capacity-ccs:        4\
                     (60, 0.7),
                     (80, 1.0),
                     (81, 1.0),
-                    (82, 1.0)
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
+                    (0, 0.0),
                 ],
                 Some(&GpuConfig {
                     fan_control_settings: Some(FanControlSettings {
-                        curve: Some(FanCurve(BTreeMap::from([
-                            (40, 0.0),
-                            (50, 0.2),
-                            (60, 0.7),
-                            (80, 1.0),
-                            (81, 1.0),
-                        ]))),
+                        curve: Some(FanCurve(
+                            [(40, 0.0), (50, 0.2), (60, 0.7), (80, 1.0), (81, 1.0)].into()
+                        )),
                         ..Default::default()
                     }),
                     ..Default::default()
                 })
             )
+        );
+    }
+
+    #[test]
+    fn truncate_disabled_points() {
+        assert_eq!(
+            Vec::<(i32, f32)>::new(),
+            truncate_disabled_curve_points(vec![(0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0), (0, 0.0)])
+        );
+
+        assert_eq!(
+            vec![(0, 0.1), (1, 1.0)],
+            truncate_disabled_curve_points(vec![(0, 0.1), (1, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)])
         );
     }
 }

@@ -4,7 +4,7 @@ use lact_schema::ProfileProcessMap;
 use libcopes::{PEvent, PID};
 use nix::{
     sys::signal::{Signal, killpg},
-    unistd::{Pid, Uid, User},
+    unistd::Pid,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -58,11 +58,7 @@ impl GameModeConnector {
                     .map_err(|err| error!("could not read gamemode process metadata: {err}"))
                     .ok()?;
 
-                let gamemode_uid = Uid::from_raw(metadata.uid());
-                let gamemode_user = User::from_uid(gamemode_uid)
-                    .inspect_err(|err| error!("could not fetch gamemode process user: {err}"))
-                    .ok()
-                    .flatten()?;
+                let gamemode_uid = metadata.uid();
 
                 let dbus_addr_env = fs::read(process_path.join("environ"))
                     .map_err(|err| error!("could not read gamemode process env: {err}"))
@@ -85,14 +81,14 @@ impl GameModeConnector {
 
                 base_args.extend_from_slice(&[
                     "-u".into(),
-                    gamemode_user.name.into(),
+                    format!("#{gamemode_uid}").into(),
                     dbus_addr_env.into(),
                     "busctl".into(),
                     "--user".into(),
                     "--json".into(),
                     "short".into(),
                 ]);
-                args_sets.insert(gamemode_uid.as_raw(), base_args);
+                args_sets.insert(gamemode_uid, base_args);
             }
         }
 

@@ -323,6 +323,8 @@ impl AsyncComponent for AppModel {
                     let elapsed = started_at.get().elapsed();
                     if elapsed.as_millis() > 5 {
                         debug!(?elapsed, "slow frame render");
+                    } else {
+                        trace!(?elapsed, "frame render");
                     }
                 });
             }

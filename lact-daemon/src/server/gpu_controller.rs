@@ -2,6 +2,8 @@
 mod amd;
 pub mod common;
 mod intel;
+#[cfg(feature = "mock")]
+mod mock;
 #[cfg(feature = "nvidia")]
 mod nvidia;
 
@@ -10,6 +12,8 @@ use intel::IntelGpuController;
 use lact_schema::DeviceApiInfo;
 use lact_schema::DeviceType;
 use lact_schema::ProcessList;
+#[cfg(feature = "mock")]
+use mock::MockGpuController;
 #[cfg(feature = "nvidia")]
 use nvidia::NvidiaGpuController;
 use tokio::join;
@@ -18,7 +22,7 @@ pub const VENDOR_NVIDIA: &str = "10DE";
 
 use crate::config::Config;
 use crate::server::gpu_defaults::GpuDefaults;
-use crate::server::handler::{AMD_DRM, INTEL_DRM};
+use crate::server::handler::INTEL_DRM;
 use crate::server::opencl::get_opencl_info;
 use crate::server::vulkan::get_vulkan_info;
 use amdgpu_sysfs::gpu_handle::power_profile_mode::PowerProfileModesTable;
@@ -317,12 +321,10 @@ pub(crate) fn init_controller(
     let nvapi: LazyLock<Option<()>> = LazyLock::new(|| None);
 
     match common.driver.as_str() {
-        "amdgpu" | "radeon" => {
-            match AmdGpuController::new_from_path(common.clone(), AMD_DRM.as_ref()) {
-                Ok(controller) => return Ok(Box::new(controller)),
-                Err(err) => error!("could not initialize AMD controller: {err:#}"),
-            }
-        }
+        "amdgpu" | "radeon" => match AmdGpuController::new_from_path(common.clone()) {
+            Ok(controller) => return Ok(Box::new(controller)),
+            Err(err) => error!("could not initialize AMD controller: {err:#}"),
+        },
         "i915" | "xe" => {
             if let Some(drm) = INTEL_DRM.as_ref() {
                 match IntelGpuController::new(common.clone(), drm) {
@@ -333,8 +335,12 @@ pub(crate) fn init_controller(
                 error!("Intel DRM library missing, Intel controls will not be available");
             }
         }
+        #[cfg(feature = "mock")]
+        "nvidia" if let Some(controller) = MockGpuController::new(common.clone()) => {
+            return Ok(Box::new(controller));
+        }
         #[cfg(feature = "nvidia")]
-        "nvidia" => {
+        "nvidia" if !cfg!(test) => {
             if let Some(nvml) = nvml.clone() {
                 match NvidiaGpuController::new(common.clone(), nvml, nvapi.clone()) {
                     Ok(controller) => {
@@ -359,8 +365,7 @@ pub(crate) fn init_controller(
     // We use the AMD controller as the fallback even for non-AMD devices, it will at least
     // display basic device information from the SysFS
     Ok(Box::new(
-        AmdGpuController::new_from_path(common, None)
-            .context("Could initialize fallback controller")?,
+        AmdGpuController::new_from_path(common).context("Could initialize fallback controller")?,
     ))
 }
 

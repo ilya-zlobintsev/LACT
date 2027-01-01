@@ -1,16 +1,15 @@
 use super::DrmProvider;
 use amdgpu_sysfs::gpu_handle::GpuHandle;
-use anyhow::{Context as _, anyhow};
+use anyhow::Context as _;
 use lact_schema::{
     AmdIpInfo, AmdUmaCarveout, CacheInfo, DeviceType, DrmInfo, DrmMemoryInfo, RopInfo,
 };
-use libdrm_amdgpu_sys::{
-    AMDGPU::{
-        GPU_INFO as _, HW_IP::HW_IP_TYPE, SENSOR_INFO::SENSOR_TYPE, VBIOS::VbiosInfo, VRAM_TYPE,
-    },
-    LibDrmAmdgpu,
+use libdrm_amdgpu_sys::AMDGPU::{
+    self, GPU_INFO as _, HW_IP::HW_IP_TYPE, SENSOR_INFO::SENSOR_TYPE, VBIOS::VbiosInfo, VRAM_TYPE,
 };
+use nix::errno::Errno;
 use std::fs;
+use std::os::fd::OwnedFd;
 use tracing::error;
 
 const AMDGPU_IDS_FLAGS_FUSION: u64 = 0x1;
@@ -30,24 +29,19 @@ const ALL_HW_IP: &[HW_IP_TYPE] = &[
 
 use crate::server::gpu_controller::CommonControllerInfo;
 
-pub struct AmdGpuDrmProvider(libdrm_amdgpu_sys::AMDGPU::DeviceHandle);
+pub struct AmdGpuDrmProvider(OwnedFd);
 
 impl AmdGpuDrmProvider {
-    pub fn new(
-        common: &CommonControllerInfo,
-        libdrm_amdgpu: &LibDrmAmdgpu,
-    ) -> anyhow::Result<Self> {
+    pub fn new(common: &CommonControllerInfo) -> anyhow::Result<Self> {
         let path = common.get_drm_render()?;
         let drm_file = fs::OpenOptions::new()
             .read(true)
             .write(true)
             .open(&path)
             .with_context(|| format!("Could not open drm file at {}", path.display()))?;
-        let (handle, _, _) = libdrm_amdgpu
-            .init_device_handle_with_fd(drm_file)
-            .map_err(|err| anyhow!("Could not open drm handle, error code {err}"))?;
+        let owned_fd = OwnedFd::from(drm_file);
 
-        Ok(Self(handle))
+        Ok(Self(owned_fd))
     }
 }
 
@@ -58,14 +52,15 @@ impl DrmProvider for AmdGpuDrmProvider {
         cache_info: Option<CacheInfo>,
         amd_uma_carveout: Option<AmdUmaCarveout>,
     ) -> Option<DrmInfo> {
-        let drm_memory_info = self.0.memory_info().ok().map(|memory_info| DrmMemoryInfo {
-            resizeable_bar: Some(memory_info.check_resizable_bar()),
-            cpu_accessible_used: memory_info.cpu_accessible_vram.heap_usage,
-            cpu_accessible_total: memory_info.cpu_accessible_vram.total_heap_size,
-        });
-        let drm_info = self
-            .0
-            .device_info()
+        let drm_memory_info =
+            unsafe { AMDGPU::ioctl_memory_info(&self.0) }
+                .ok()
+                .map(|memory_info| DrmMemoryInfo {
+                    resizeable_bar: Some(memory_info.check_resizable_bar()),
+                    cpu_accessible_used: memory_info.cpu_accessible_vram.heap_usage,
+                    cpu_accessible_total: memory_info.cpu_accessible_vram.total_heap_size,
+                });
+        let drm_info = unsafe { AMDGPU::ioctl_device_info(&self.0) }
             .inspect_err(|err| error!("could not fetch DRM info: {err}"))
             .ok()?;
 
@@ -91,7 +86,7 @@ impl DrmProvider for AmdGpuDrmProvider {
             amd_ip_info: ALL_HW_IP
                 .iter()
                 .filter_map(|ip_type| {
-                    let ip_info = self.0.get_hw_ip_info(*ip_type).ok()?;
+                    let ip_info = unsafe { AMDGPU::ioctl_hw_ip_info(&self.0, *ip_type) }.ok()?;
 
                     Some(AmdIpInfo {
                         ip_type: ip_info.ip_type.to_string(),
@@ -120,36 +115,37 @@ impl DrmProvider for AmdGpuDrmProvider {
         })
     }
 
-    fn get_gtt_size(&self) -> Result<u64, i32> {
-        self.0.vram_gtt_info().map(|info| info.gtt_size)
+    fn get_gtt_size(&self) -> Result<u64, Errno> {
+        unsafe { AMDGPU::ioctl_vram_gtt_info(&self.0) }.map(|info| info.gtt_size)
     }
 
-    fn get_gtt_used(&self) -> Result<u64, i32> {
-        self.0.gtt_usage_info()
+    fn get_gtt_used(&self) -> Result<u64, Errno> {
+        unsafe { AMDGPU::ioctl_gtt_usage_info(&self.0) }
     }
 
-    fn get_vram_clock(&self) -> Result<u64, i32> {
-        self.0.sensor_info(SENSOR_TYPE::GFX_MCLK).map(u64::from)
+    fn get_vram_clock(&self) -> Result<u64, Errno> {
+        unsafe { AMDGPU::ioctl_sensor_info(&self.0, SENSOR_TYPE::GFX_MCLK) }.map(u64::from)
     }
 
-    fn get_vbios_info(&self) -> Result<VbiosInfo, i32> {
-        self.0.get_vbios_info()
+    fn get_vbios_info(&self) -> Result<VbiosInfo, Errno> {
+        unsafe { AMDGPU::ioctl_vbios_info(&self.0) }
     }
 
     fn get_device_name(&self) -> Option<String> {
-        self.0
-            .device_info()
+        unsafe { AMDGPU::ioctl_device_info(&self.0) }
             .ok()
             .and_then(|info| info.find_device_name())
     }
 
     fn get_device_type(&self) -> Option<DeviceType> {
-        self.0.device_info().ok().map(|info| {
-            if (info.ids_flags & AMDGPU_IDS_FLAGS_FUSION) > 0 {
-                DeviceType::Integrated
-            } else {
-                DeviceType::Dedicated
-            }
-        })
+        unsafe { AMDGPU::ioctl_device_info(&self.0) }
+            .ok()
+            .map(|info| {
+                if (info.ids_flags & AMDGPU_IDS_FLAGS_FUSION) > 0 {
+                    DeviceType::Integrated
+                } else {
+                    DeviceType::Dedicated
+                }
+            })
     }
 }

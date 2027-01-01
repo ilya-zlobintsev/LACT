@@ -94,7 +94,7 @@ pub async fn stats(ctx: CliContext<'_>) -> Result<()> {
         let type_text: Vec<String> = throttle_info
             .iter()
             .map(|(throttle_type, details)| {
-                let mut out = throttle_type.to_string();
+                let mut out = throttle_type.clone();
                 if !details.is_empty() {
                     let _ = write!(out, "({})", details.join(", "));
                 }
@@ -174,9 +174,9 @@ pub async fn power_limit(ctx: CliContext<'_>, cmd: Option<&PowerLimitCmd>) -> Re
 
 pub async fn list_profiles(_: &ProfileArgs, ctx: CliContext<'_>) -> Result<()> {
     let profiles_info = ctx.client.list_profiles(false).await?;
-    println!("{}", PROFILE_DEFAULT);
+    println!("{PROFILE_DEFAULT}");
     for (name, _rule) in profiles_info.profiles {
-        println!("{}", name);
+        println!("{name}");
     }
     Ok(())
 }
@@ -184,9 +184,9 @@ pub async fn list_profiles(_: &ProfileArgs, ctx: CliContext<'_>) -> Result<()> {
 pub async fn current_profile(_: &ProfileArgs, ctx: CliContext<'_>) -> Result<()> {
     let profiles_info = ctx.client.list_profiles(false).await?;
     if let Some(current_profile) = profiles_info.current_profile {
-        println!("{}", current_profile);
+        println!("{current_profile}");
     } else {
-        println!("{}", PROFILE_DEFAULT);
+        println!("{PROFILE_DEFAULT}");
     }
     Ok(())
 }
@@ -196,12 +196,12 @@ pub async fn set_profile(args: &SetProfileArgs, ctx: CliContext<'_>) -> Result<(
 
     if new_profile.to_lowercase() == PROFILE_DEFAULT.to_lowercase() {
         ctx.client.set_profile(None, false).await?;
-        println!("{}", PROFILE_DEFAULT);
+        println!("{PROFILE_DEFAULT}");
     } else {
         ctx.client
             .set_profile(Some(new_profile.to_string()), false)
             .await?;
-        println!("{}", new_profile);
+        println!("{new_profile}");
     }
     Ok(())
 }

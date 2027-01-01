@@ -5,17 +5,21 @@ use super::{
     plot::Plot,
     stat::{StatType, StatsData},
 };
-use crate::I18N;
-use crate::app::utils::dnd::DynamicIndexValue;
+use crate::app::{
+    pages::graphs_page::plot::PlotColorScheme,
+    utils::{dnd::DynamicIndexValue, formatting::fmt_stat},
+};
+use crate::{I18N, app::pages::graphs_page::plot::LegendLabel};
 use gtk::{
     gdk,
-    glib::{subclass::types::ObjectSubclassIsExt, types::StaticType, value::ToValue},
+    glib::{types::StaticType, value::ToValue as _},
     prelude::{
         AdjustmentExt, BoxExt, ButtonExt, CheckButtonExt, ObjectExt, OrientableExt, PopoverExt,
         WidgetExt,
     },
 };
 use i18n_embed_fl::fl;
+use itertools::Itertools as _;
 use legend_entry::{LegendEntry, LegendEntryMsg};
 use relm4::{
     RelmObjectExt, RelmWidgetExt,
@@ -47,7 +51,6 @@ pub struct PlotComponentConfig {
 #[derive(Debug, Clone)]
 pub enum PlotComponentMsg {
     Redraw,
-    FrameRendered,
     UpdatedSelection,
 }
 
@@ -68,20 +71,20 @@ impl relm4::factory::FactoryComponent for PlotComponent {
 
                     #[name = "plot"]
                     Plot {
-                    set_data: self.data.clone(),
-                    set_margin_all: 5,
+                        set_data: self.data.clone(),
+                        set_margin_all: 10,
 
-                    #[watch]
-                    set_cursor: self.get_cursor().as_ref(),
-                    #[watch]
-                    set_time_period_seconds: self.time_period.value() as i64,
-                    add_binding: (&self.print_extra_info, "print-extra-info"),
+                        #[watch]
+                        set_cursor: self.get_cursor().as_ref(),
+                        #[watch]
+                        set_time_period_seconds: self.time_period.value() as i64,
+                        #[watch]
+                        set_colors: PlotColorScheme::current(),
 
-                    set_stats: self.selected_stats(),
+                        set_stats: self.selected_stats(),
 
-                        connect_frame_rendered[sender] => move || {
-                            sender.input(PlotComponentMsg::FrameRendered);
-                        },
+                        #[watch]
+                        set_sensitive: !self.edit_mode.value(),
                     },
 
                     gtk::ScrolledWindow {
@@ -160,9 +163,9 @@ impl relm4::factory::FactoryComponent for PlotComponent {
 
                     connect_prepare[plot, index, edit_mode = self.edit_mode.clone()] => move |drag_source, _, _| {
                         if edit_mode.value() {
-                            if let Some(texture) = plot.imp().get_last_texture() {
-                                drag_source.set_icon(Some(&texture), 0, 0);
-                            }
+                            let paintable = gtk::WidgetPaintable::new(Some(&plot));
+                            drag_source.set_icon(Some(&paintable), 0, 0);
+
                             Some(gdk::ContentProvider::for_value(&DynamicIndexValue(index.clone()).to_value()))
                         } else {
                             None
@@ -246,10 +249,6 @@ impl relm4::factory::FactoryComponent for PlotComponent {
     ) {
         match msg {
             PlotComponentMsg::Redraw => {
-                widgets.plot.set_dirty(true);
-                widgets.plot.queue_draw();
-            }
-            PlotComponentMsg::FrameRendered => {
                 widgets.plot.queue_draw();
                 self.update_legend(widgets);
             }
@@ -278,7 +277,51 @@ impl relm4::factory::Position<GridPosition, DynamicIndex> for PlotComponent {
 
 impl PlotComponent {
     fn update_legend(&mut self, widgets: &PlotComponentWidgets) {
-        let labels = widgets.plot.labels();
+        let data = self.data.read().unwrap();
+        let colors = widgets.plot.colors();
+
+        let selected_stats = self.selected_stats();
+        let series = data.get_series(&selected_stats);
+
+        let mut labels = series
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, (stat, data))| {
+                let value = data.last()?.1;
+
+                let (peak, avg) = if self.print_extra_info.value() {
+                    let peak = data
+                        .iter()
+                        .map(|(_, value)| *value)
+                        .reduce(f64::max)
+                        .unwrap_or_default();
+                    let avg = data.iter().map(|(_, value)| *value).sum::<f64>() / data.len() as f64;
+
+                    (Some(peak), Some(avg))
+                } else {
+                    (None, None)
+                };
+
+                Some(LegendLabel {
+                    text: fmt_stat(value, stat, peak, avg).into(),
+                    color: colors.data_color(i),
+                })
+            })
+            .collect::<Vec<LegendLabel>>();
+
+        if let Some(section) = data.throttling_sections().last() {
+            let text: Arc<str> = if section.end.is_some() {
+                "Throttling: None".into()
+            } else {
+                format!("Throttling: {}", section.reasons.iter().join(",")).into()
+            };
+
+            labels.push(LegendLabel {
+                text,
+                color: colors.throttling,
+            })
+        }
+
         let mut legend = self.legend.guard();
 
         while legend.len() > labels.len() {
