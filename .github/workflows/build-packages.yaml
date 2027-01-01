@@ -17,7 +17,7 @@ jobs:
             recipe: lact-headless
           - target-os: rhel-9
             recipe: lact-headless
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -33,17 +33,6 @@ jobs:
           echo -n "$GPG_KEY" | base64 -d | gpg --import || true
         env:
           GPG_KEY: ${{ secrets.GPG_KEY }}
-
-      # TODO: remove this later, potential cause: https://github.com/moby/moby/issues/51665
-      - name: Fix docker
-        run: |
-          sudo tee /etc/docker/daemon.json <<EOF
-          {
-            "storage-driver": "overlay2"
-          }
-          EOF
-          sudo systemctl restart docker
-          docker info
 
       - name: Install pkger
         run: |
