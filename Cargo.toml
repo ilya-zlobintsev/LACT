@@ -44,9 +44,8 @@ zbus = { version = "6.3.0", default-features = false, features = ["tokio"] }
 
 [profile.release]
 strip = "symbols"
-codegen-units = 1
 opt-level = "s"
-lto = true
+lto = "thin"
 
 [profile.release.package.cairo-rs]
 opt-level = 3
@@ -55,6 +54,18 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.plotters]
+opt-level = 3
+
+[profile.release.package.vello_common]
+opt-level = 3
+
+[profile.release.package.vello_gpu]
+opt-level = 3
+
+[profile.release.package.fearless_simd]
+opt-level = 3
+
+[profile.release.package.kurbo]
 opt-level = 3
 
 [profile.bench]

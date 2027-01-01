@@ -1,16 +1,29 @@
+use jiff::Timestamp;
 use lact_schema::{DeviceStats, TemperatureKey};
 use serde::{Deserialize, Serialize};
-use std::{borrow::Cow, collections::BTreeMap};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 #[derive(Default, Debug)]
 pub struct StatsData {
-    stats: BTreeMap<StatType, Vec<(i64, f64)>>,
-    throttling: Vec<Vec<(i64, Vec<String>)>>,
+    stats: BTreeMap<StatType, Vec<(Timestamp, f64)>>,
+    throttling: Vec<ThrottlingSection>,
 }
+
+#[derive(Debug)]
+pub struct ThrottlingSection {
+    pub start: Timestamp,
+    pub end: Option<Timestamp>,
+    pub reasons: BTreeSet<String>,
+}
+
+pub type StatSeriesRef<'a> = &'a [(Timestamp, f64)];
 
 impl StatsData {
     pub fn update(&mut self, stats: &DeviceStats, vram_clock_ratio: f64) {
-        let timestamp = jiff::Timestamp::now().as_millisecond();
+        let timestamp = Timestamp::now();
         self.update_with_timestamp(stats, vram_clock_ratio, timestamp);
     }
 
@@ -18,7 +31,7 @@ impl StatsData {
         &mut self,
         stats: &DeviceStats,
         vram_clock_ratio: f64,
-        timestamp: i64,
+        timestamp: Timestamp,
     ) {
         for (name, temperature) in &stats.temps {
             if let Some(value) = temperature.value.current {
@@ -118,7 +131,7 @@ impl StatsData {
             .is_some_and(|info| !info.is_empty());
 
         if is_throttling {
-            let text: Vec<String> = stats
+            let reasons = stats
                 .throttle_info
                 .iter()
                 .flatten()
@@ -128,20 +141,25 @@ impl StatsData {
                     } else {
                         format!("{throttle_type} ({})", details.join(","))
                     }
-                })
-                .collect();
+                });
 
-            if let Some(last_section) = self.throttling.last_mut() {
-                last_section.push((timestamp, text));
-            } else {
-                self.throttling.push(vec![(timestamp, text)]);
+            // Push a new section if there is no unfinished one
+            match self.throttling.last_mut() {
+                Some(last_section) if last_section.end.is_none() => {
+                    last_section.reasons.extend(reasons);
+                }
+                _ => {
+                    self.throttling.push(ThrottlingSection {
+                        start: timestamp,
+                        end: None,
+                        reasons: reasons.collect(),
+                    });
+                }
             }
-        } else if self
-            .throttling
-            .last()
-            .is_none_or(|last_section| !last_section.is_empty())
+        } else if let Some(last_section) = self.throttling.last_mut()
+            && last_section.end.is_none()
         {
-            self.throttling.push(vec![]);
+            last_section.end = Some(timestamp);
         };
     }
 
@@ -149,24 +167,24 @@ impl StatsData {
         self.stats.keys()
     }
 
-    pub fn throttling_sections(&self) -> &[Vec<(i64, Vec<String>)>] {
+    pub fn throttling_sections(&self) -> &[ThrottlingSection] {
         &self.throttling
     }
 
-    pub fn get_stats<'a>(
+    pub fn get_series<'a>(
         &'a self,
         stats: &'a [StatType],
-    ) -> impl Iterator<Item = (&'a StatType, &'a [(i64, f64)])> {
+    ) -> impl Iterator<Item = (&'a StatType, StatSeriesRef<'a>)> {
         stats
             .iter()
             .filter_map(|stat_type| Some((stat_type, self.stats.get(stat_type)?.as_slice())))
     }
 
-    pub fn all_stats(&self) -> &BTreeMap<StatType, Vec<(i64, f64)>> {
+    pub fn all_stats(&self) -> &BTreeMap<StatType, Vec<(Timestamp, f64)>> {
         &self.stats
     }
 
-    pub fn first_timestamp(&self) -> Option<i64> {
+    pub fn first_timestamp(&self) -> Option<Timestamp> {
         self.stats
             .values()
             .filter_map(|points| points.first())
@@ -174,7 +192,7 @@ impl StatsData {
             .min()
     }
 
-    pub fn last_timestamp(&self) -> Option<i64> {
+    pub fn last_timestamp(&self) -> Option<Timestamp> {
         self.stats
             .values()
             .filter_map(|points| points.last())
@@ -187,35 +205,24 @@ impl StatsData {
         self.throttling.clear();
     }
 
-    pub fn trim(&mut self, last_seconds: i64) {
-        // Limit data to N seconds
-        for data in self.stats.values_mut() {
-            let maximum_point = data
-                .last()
-                .map(|(date_time, _)| *date_time)
-                .unwrap_or_default();
+    pub fn trim(&mut self, period: jiff::SignedDuration) {
+        let Some(last_timestamp) = self.last_timestamp() else {
+            return;
+        };
 
-            data.retain(|(time_point, _)| ((maximum_point - *time_point) / 1000) < last_seconds);
+        let earliest = last_timestamp - period;
+
+        for data in self.stats.values_mut() {
+            let first_valid = data.partition_point(|(timestamp, _)| *timestamp < earliest);
+            data.drain(..first_valid);
         }
 
+        let first_valid = self
+            .throttling
+            .partition_point(|section| section.end.is_some_and(|end| end < earliest));
+        self.throttling.drain(..first_valid);
+
         self.stats.retain(|_, data| !data.is_empty());
-
-        // Limit data to N seconds
-        let last_timestamp = self
-            .stats
-            .values()
-            .flatten()
-            .map(|(date_time, _)| *date_time)
-            .next_back()
-            .unwrap_or_default();
-
-        self.throttling.retain(|section| {
-            if let Some((last_time_point, _)) = section.last() {
-                ((last_timestamp - last_time_point) / 1000) < last_seconds
-            } else {
-                true
-            }
-        });
     }
 }
 
@@ -266,17 +273,17 @@ impl StatType {
         }
     }
 
-    pub fn metric(&self) -> &'static str {
+    pub fn suffix(&self) -> &'static str {
         use StatType::*;
         match self {
-            GpuClock | GpuTargetClock | VramClock | Clockspeed(_) => "MHz",
-            VramSize | VramUsed | GttSize | GttUsed => "MiB",
-            GpuVoltage | Voltage(_) => "mV",
+            GpuClock | GpuTargetClock | VramClock | Clockspeed(_) => " MHz",
+            VramSize | VramUsed | GttSize | GttUsed => " MiB",
+            GpuVoltage | Voltage(_) => " mV",
             Temperature(_) => "℃",
-            FanRpm => "RPM",
+            FanRpm => " RPM",
             FanPwm => "%",
             GpuUsage => "%",
-            PowerCurrent | PowerAverage | PowerCap | Power(_) => "W",
+            PowerCurrent | PowerAverage | PowerCap | Power(_) => " W",
         }
     }
 

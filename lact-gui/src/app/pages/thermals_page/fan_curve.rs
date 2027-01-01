@@ -1,6 +1,9 @@
 use crate::{
     APP_BROKER, I18N,
-    app::{msg::AppMsg, pages::graphs_page::plot::PlotColorScheme},
+    app::{
+        msg::AppMsg,
+        pages::graphs_page::plot::{ColorExt as _, PlotColorScheme},
+    },
 };
 use adw::prelude::*;
 use gtk::gdk;
@@ -411,7 +414,7 @@ fn draw_chart<const I: usize>(
     speed_range: &RangeInclusive<f32>,
 ) -> [Option<(f32, f32)>; I] {
     let root = backend.into_drawing_area();
-    root.fill(&colors.background).unwrap();
+    root.fill(&colors.background.to_plotters()).unwrap();
 
     let mut chart = ChartBuilder::on(&root)
         .x_label_area_size(45)
@@ -425,13 +428,13 @@ fn draw_chart<const I: usize>(
 
     chart
         .configure_mesh()
-        .axis_style(colors.border_secondary)
-        .bold_line_style(colors.border)
+        .axis_style(colors.border_secondary.to_plotters())
+        .bold_line_style(colors.border.to_plotters())
         .max_light_lines(0)
         .x_label_formatter(&|temp| format!("{temp:.}°C"))
         .y_label_formatter(&|speed| format!("{:.0}%", speed * 100.0))
-        .x_label_style(("sans-serif", 14, &colors.text))
-        .y_label_style(("sans-serif", 14, &colors.text))
+        .x_label_style(("sans-serif", 14, &colors.text.to_plotters()))
+        .y_label_style(("sans-serif", 14, &colors.text.to_plotters()))
         .x_desc("Temperature")
         .y_desc("Speed")
         .draw()
@@ -478,7 +481,7 @@ fn draw_chart<const I: usize>(
                         ),
                         TextStyle {
                             font: ("sans-serif", 15).into(),
-                            color: colors.text.to_backend_color(),
+                            color: colors.text.to_plotters().to_backend_color(),
                             pos: Pos::default(),
                         },
                     )

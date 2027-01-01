@@ -1,9 +1,8 @@
-use std::fmt;
-
 use i18n_embed_fl::fl;
 use lact_schema::{DeviceStats, TemperatureKey};
+use std::fmt::{self, Write as _};
 
-use crate::I18N;
+use crate::{I18N, app::pages::graphs_page::stat::StatType};
 
 pub fn fmt_value_with_unit(value: impl fmt::Display, unit: &str) -> String {
     if unit.is_empty() {
@@ -127,15 +126,33 @@ pub fn fmt_clockspeed(clock_mhz: Option<u64>, ratio: f64) -> String {
     )
 }
 
-pub fn fmt_timestamp_to_dt(timestamp_ms: &i64) -> String {
-    fmt_timestamp_to_dt_with_tz(timestamp_ms, jiff::tz::TimeZone::system())
+pub fn fmt_timestamp_to_dt(timestamp: jiff::Timestamp) -> String {
+    fmt_timestamp_to_dt_with_tz(timestamp, jiff::tz::TimeZone::system())
 }
 
-fn fmt_timestamp_to_dt_with_tz(timestamp_ms: &i64, tz: jiff::tz::TimeZone) -> String {
-    let date_time = jiff::Timestamp::from_millisecond(*timestamp_ms).unwrap();
-    jiff::ZonedDateTime::new(date_time, tz)
+fn fmt_timestamp_to_dt_with_tz(timestamp: jiff::Timestamp, tz: jiff::tz::TimeZone) -> String {
+    jiff::ZonedDateTime::new(timestamp, tz)
         .strftime("%H:%M:%S")
         .to_string()
+}
+
+pub fn fmt_stat(value: f64, stat: &StatType, peak: Option<f64>, avg: Option<f64>) -> String {
+    let suffix = stat.suffix();
+    let precision = stat.precision();
+
+    let mut label = format!("{}: {value:.*}{suffix}", stat.display(), precision);
+
+    if let Some(peak) = peak
+        && stat.show_peak()
+    {
+        write!(label, ", Peak {peak:.*}{suffix}", precision).unwrap();
+    }
+
+    if let Some(avg) = avg {
+        write!(label, ", Avg {avg:.*}{suffix}", precision).unwrap();
+    }
+
+    label
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -331,9 +348,11 @@ mod tests {
 
     #[test]
     fn fmt_timestamp_to_dt_formats_time() {
-        let timestamp_ms = 0;
         assert_eq!(
-            fmt_timestamp_to_dt_with_tz(&timestamp_ms, jiff::tz::TimeZone::UTC),
+            fmt_timestamp_to_dt_with_tz(
+                jiff::Timestamp::new(0, 0).unwrap(),
+                jiff::tz::TimeZone::UTC
+            ),
             "00:00:00"
         );
     }
@@ -353,6 +372,22 @@ mod tests {
         assert_eq!(
             fmt_human_bytes(94_371_840, Some(ByteUnit::Gibibyte)),
             "0.1 GiB"
+        );
+    }
+
+    #[test]
+    fn fmt_stat_text() {
+        assert_eq!(
+            "GPU Usage: 50%",
+            fmt_stat(50.0, &StatType::GpuUsage, None, None)
+        );
+        assert_eq!(
+            "Clockspeed (GPU): 200 MHz",
+            fmt_stat(200.0, &StatType::Clockspeed("GPU".to_owned()), None, None)
+        );
+        assert_eq!(
+            "Power Draw: 200.0 W, Peak 150.0 W, Avg 300.0 W",
+            fmt_stat(200.0, &StatType::PowerCurrent, Some(150.0), Some(300.0))
         );
     }
 }

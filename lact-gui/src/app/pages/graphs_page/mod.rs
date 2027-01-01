@@ -1,7 +1,9 @@
 pub mod plot;
 mod plot_component;
+mod plots_bin;
 pub mod stat;
 
+use crate::app::pages::graphs_page::plots_bin::PlotsBin;
 use crate::app::{APP_BROKER, msg::AppMsg};
 use crate::{CONFIG, I18N};
 use adw::prelude::*;
@@ -113,10 +115,13 @@ impl relm4::Component for GraphsPage {
                 }
             },
 
-            model.plots.widget() {
-                set_row_spacing: 10,
-                set_column_spacing: 10,
-                set_column_homogeneous: true,
+            #[local_ref]
+            plots_bin -> PlotsBin {
+                model.plots.widget() {
+                    set_row_spacing: 10,
+                    set_column_spacing: 10,
+                    set_column_homogeneous: true,
+                },
             },
         },
 
@@ -171,6 +176,8 @@ impl relm4::Component for GraphsPage {
             stats_data,
         };
 
+        let plots_bin = PlotsBin::new().unwrap(); // TODO error
+
         let widgets = view_output!();
 
         ComponentParts { model, widgets }
@@ -209,8 +216,8 @@ impl relm4::Component for GraphsPage {
                 let mut data = self.stats_data.write().unwrap();
                 data.update(&stats, self.vram_clock_ratio);
 
-                let time_period_seconds = self.time_period_seconds_adj.value() as i64;
-                data.trim(time_period_seconds);
+                let time_period_seconds = self.time_period_seconds_adj.value() * 1.1; // Leave some to avoid cutting off the graph
+                data.trim(jiff::SignedDuration::from_secs_f64(time_period_seconds));
             }
             GraphsPageMsg::SetConfig(configured_plots) => {
                 let mut plots = self.plots.guard();
