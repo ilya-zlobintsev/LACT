@@ -32,7 +32,7 @@ system.
   - Power cap
   - Power states (AMD only)
 - #### Thermals configuration
-  - Custom fan curves (AMD/Nvidia)
+  - Custom fan curves
   - GPU firmware thermal options such as thermal and acoustic target/limit (AMD RDNA3+ only)
 - #### Overclocking
   - GPU/VRAM clocks configuration
