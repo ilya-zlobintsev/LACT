@@ -37,7 +37,6 @@ use vello_gpu::kurbo::Point;
 
 const CURSOR_SNAP_MARGIN: f64 = 10.0;
 const HOVERED_TEXT_MARGIN: f64 = 5.0;
-const BORDER_RADIUS: f32 = 8.0;
 
 #[derive(Properties)]
 #[properties(wrapper_type = super::Plot)]
@@ -199,13 +198,7 @@ impl WidgetImpl for Plot {
             (plot_texture.height() as f64 / scale) as f32,
         );
 
-        // Clipping in vello is done on the CPU and is much slower
-        let outline = gsk::RoundedRect::from_rect(bounds, BORDER_RADIUS);
-        snapshot.push_rounded_clip(&outline);
         snapshot.append_texture(&plot_texture, &bounds);
-        snapshot.pop();
-
-        snapshot.append_border(&outline, &[1.0; 4], &[colors.accent.to_gdk(); 4]);
 
         if let Some(hovered) = hovered_point {
             self.draw_hovered_legend(

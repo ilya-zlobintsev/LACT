@@ -85,6 +85,8 @@ impl relm4::factory::FactoryComponent for PlotComponent {
                 Plot {
                     set_data: self.data.clone(),
                     add_css_class: css::ACCENT,
+                    add_css_class: "plot",
+                    set_overflow: gtk::Overflow::Hidden,
 
                     #[watch]
                     set_cursor: self.get_cursor().as_ref(),
