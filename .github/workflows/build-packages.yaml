@@ -55,13 +55,25 @@ jobs:
 
       - name: Build packages (with signing)
         if: ${{ (contains(matrix.target-os, 'fedora') || contains(matrix.target-os, 'opensuse') || matrix.target-os == 'rhel-9') && env.GPG_KEY_PASSWORD != '' }}
-        run: pkger -t -c .pkger.yml build ${{ matrix.recipe }} -i ${{ matrix.target-os }}
+        run: |
+          for attempt in 1 2 3; do
+            pkger -t -c .pkger.yml build ${{ matrix.recipe }} -i ${{ matrix.target-os }} && exit 0
+            echo "::warning::pkger build failed (attempt $attempt/3)"
+            sleep 20
+          done
+          exit 1
         env:
           GPG_KEY_PASSWORD: ${{ secrets.GPG_KEY_PASSWORD }}
 
       - name: Build packages (without signing)
         if: ${{ !(contains(matrix.target-os, 'fedora') || contains(matrix.target-os, 'opensuse') || matrix.target-os == 'rhel-9') || env.GPG_KEY_PASSWORD == '' }}
-        run: pkger -t -c .pkger.yml build --no-sign ${{ matrix.recipe }} -i ${{ matrix.target-os }}
+        run: |
+          for attempt in 1 2 3; do
+            pkger -t -c .pkger.yml build --no-sign ${{ matrix.recipe }} -i ${{ matrix.target-os }} && exit 0
+            echo "::warning::pkger build failed (attempt $attempt/3)"
+            sleep 20
+          done
+          exit 1
         env:
           GPG_KEY_PASSWORD: ${{ secrets.GPG_KEY_PASSWORD }}
 
