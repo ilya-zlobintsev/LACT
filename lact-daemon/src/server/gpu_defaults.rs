@@ -1,4 +1,4 @@
-use crate::{server::gpu_controller::DynGpuController, socket::get_socket_path};
+use crate::socket::get_socket_path;
 use anyhow::Context;
 use nix::unistd::getuid;
 use serde::{Deserialize, Serialize};
@@ -40,24 +40,24 @@ impl RecordedDefaults {
         Self { entries, path }
     }
 
-    /// Must be called before applying settings
-    pub fn sync(&mut self, controllers: &mut BTreeMap<String, DynGpuController>) {
-        let previous_len = self.entries.len();
+    pub fn get_or_record(
+        &mut self,
+        id: &str,
+        read_defaults: impl FnOnce() -> Option<GpuDefaults>,
+    ) -> Option<&GpuDefaults> {
+        if !self.entries.contains_key(id)
+            && let Some(defaults) = read_defaults()
+        {
+            self.entries.insert(id.to_owned(), defaults);
 
-        for (id, controller) in controllers {
-            if let Some(defaults) = self.entries.get(id) {
-                controller.restore_defaults(defaults);
-            } else if let Some(defaults) = controller.defaults() {
-                self.entries.insert(id.clone(), defaults);
+            if let Some(path) = &self.path
+                && let Err(err) = self.save(path)
+            {
+                error!("could not save recorded GPU defaults: {err:#}");
             }
         }
 
-        if self.entries.len() != previous_len
-            && let Some(path) = &self.path
-            && let Err(err) = self.save(path)
-        {
-            error!("could not save recorded GPU defaults: {err:#}");
-        }
+        self.entries.get(id)
     }
 
     fn save(&self, path: &Path) -> anyhow::Result<()> {

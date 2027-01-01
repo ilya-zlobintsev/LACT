@@ -2,7 +2,7 @@ mod driver;
 pub mod nvapi;
 
 use super::{CommonControllerInfo, DEFAULT_FAN_INTERVAL_MS, FanControlHandle, GpuController};
-use crate::server::gpu_defaults::GpuDefaults;
+use crate::server::gpu_defaults::{GpuDefaults, RecordedDefaults};
 use crate::{
     bindings::nvidia::NvPhysicalGpuHandle,
     server::gpu_controller::{
@@ -89,6 +89,7 @@ impl NvidiaGpuController {
         common: CommonControllerInfo,
         nvml: Rc<Nvml>,
         nvapi: Option<Rc<NvApi>>,
+        recorded_defaults: &mut RecordedDefaults,
     ) -> anyhow::Result<Self> {
         let device = nvml
             .device_by_pci_bus_id(common.pci_slot_name.as_str())
@@ -144,9 +145,17 @@ impl NvidiaGpuController {
             }
         };
 
-        let target_temp = device
-            .temperature_threshold(TemperatureThreshold::AcousticCurr)
-            .ok();
+        let initial_target_temp = recorded_defaults
+            .get_or_record(&common.build_id(), || {
+                device
+                    .temperature_threshold(TemperatureThreshold::AcousticCurr)
+                    .ok()
+                    .map(|target_temp| GpuDefaults {
+                        target_temp: Some(target_temp),
+                        ..Default::default()
+                    })
+            })
+            .and_then(|defaults| defaults.target_temp);
 
         Ok(Self {
             nvml,
@@ -154,7 +163,7 @@ impl NvidiaGpuController {
             common,
             driver_handle,
             nvapi_thermals_info,
-            initial_target_temp: target_temp,
+            initial_target_temp,
             last_util_timestamp: Cell::new(None),
             fan_control_handle: RefCell::new(None),
             last_applied_offsets: RefCell::new(HashMap::new()),
@@ -1627,17 +1636,6 @@ impl GpuController for NvidiaGpuController {
 
     fn get_power_profile_modes(&self) -> anyhow::Result<PowerProfileModesTable> {
         Err(anyhow!("Not supported on Nvidia"))
-    }
-
-    fn defaults(&self) -> Option<GpuDefaults> {
-        self.initial_target_temp.map(|target_temp| GpuDefaults {
-            target_temp: Some(target_temp),
-            ..Default::default()
-        })
-    }
-
-    fn restore_defaults(&mut self, defaults: &GpuDefaults) {
-        self.initial_target_temp = defaults.target_temp;
     }
 
     fn vbios_dump(&self) -> anyhow::Result<Vec<u8>> {

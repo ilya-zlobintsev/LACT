@@ -142,12 +142,14 @@ impl<'a> Handler {
         defaults_path: Option<PathBuf>,
     ) -> anyhow::Result<Self> {
         let mut controllers = BTreeMap::new();
+        let mut recorded_defaults = RecordedDefaults::load(defaults_path);
 
         // Sometimes LACT starts too early in the boot process, before the sysfs is initialized.
         // For such scenarios there is a retry logic when no GPUs were found,
         // or if some of the PCI devices don't have a drm entry yet.
         for i in 1..=CONTROLLERS_LOAD_RETRY_ATTEMPTS {
-            controllers = load_controllers(base_path, pci_db, &[], &config)?;
+            controllers =
+                load_controllers(base_path, pci_db, &[], &config, &mut recorded_defaults)?;
 
             let mut should_retry = false;
 
@@ -196,9 +198,6 @@ impl<'a> Handler {
                 warn!("could not read kernel cmdline: {err}");
             }
         }
-
-        let mut recorded_defaults = RecordedDefaults::load(defaults_path);
-        recorded_defaults.sync(&mut controllers);
 
         let original_config_version = config.version;
         config.migrate_versions(&controllers);
@@ -267,16 +266,19 @@ impl<'a> Handler {
 
         let base_path = drm_base_path();
         let pci_db = read_pci_db();
-        match load_controllers(&base_path, &pci_db, &detached_ids, &config) {
-            Ok(mut new_controllers) => {
+        let result = load_controllers(
+            &base_path,
+            &pci_db,
+            &detached_ids,
+            &config,
+            &mut self.recorded_defaults.borrow_mut(),
+        );
+        match result {
+            Ok(new_controllers) => {
                 info!(
                     "GPU list reloaded with {} devices, reapplying configuration",
                     new_controllers.len()
                 );
-
-                self.recorded_defaults
-                    .borrow_mut()
-                    .sync(&mut new_controllers);
 
                 for old_controller in controllers_guard.values() {
                     old_controller.cleanup().await;
@@ -1464,6 +1466,7 @@ fn load_controllers(
     pci_db: &Database,
     detached_ids: &[String],
     config: &Config,
+    recorded_defaults: &mut RecordedDefaults,
 ) -> anyhow::Result<BTreeMap<String, DynGpuController>> {
     let mut controllers = BTreeMap::new();
 
@@ -1498,7 +1501,7 @@ fn load_controllers(
                 continue;
             }
 
-            match init_controller(info, config) {
+            match init_controller(info, config, recorded_defaults) {
                 Ok(controller) => {
                     let info = controller.controller_info();
 
