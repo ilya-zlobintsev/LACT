@@ -13,7 +13,7 @@ use crate::app::{
     pages::graphs_page::{
         plot::{ColorExt, colors::PlotColorScheme, imp::render::RenderParams},
         plots_bin::PlotsBin,
-        stat::{StatSeriesRef, StatType, StatsData, ThrottlingSection},
+        stat::{StatType, StatsData, ThrottlingSection},
     },
     utils::formatting::fmt_stat,
 };
@@ -144,9 +144,8 @@ impl WidgetImpl for Plot {
 
             series
                 .iter()
-                .enumerate()
                 .rev()
-                .flat_map(|(i, (stat, data))| {
+                .flat_map(|(stat, data)| {
                     let point = data.partition_point(|(ts, _value)| *ts < cursor_time);
                     let layout = &layout;
 
@@ -159,12 +158,15 @@ impl WidgetImpl for Plot {
                             HoveredPoint {
                                 timestamp: *ts,
                                 value: *value,
-                                series: i,
+                                stat,
                                 plot_point: point,
                             }
                         })
                 })
-                .filter(|point| (point.plot_point.x - cursor.x).abs() < CURSOR_SNAP_MARGIN)
+                .filter(|point| {
+                    point.plot_point.x >= 0.0
+                        && (point.plot_point.x - cursor.x).abs() < CURSOR_SNAP_MARGIN
+                })
                 .min_by(|left, right| {
                     left.plot_point
                         .distance(cursor)
@@ -210,7 +212,6 @@ impl WidgetImpl for Plot {
                 snapshot,
                 colors,
                 hovered,
-                &series,
                 data.throttling_sections(),
                 &layout,
             );
@@ -233,16 +234,14 @@ impl Plot {
         &self,
         snapshot: &gtk::Snapshot,
         colors: PlotColorScheme,
-        hovered: HoveredPoint,
-        series: &[(&StatType, StatSeriesRef<'_>)],
+        hovered: HoveredPoint<'_>,
         throttling: &[ThrottlingSection],
         layout: &PlotLayout,
     ) {
         let widget = self.obj();
         let color = colors.text.to_gdk();
 
-        let stat = series[hovered.series].0;
-        let value_text = widget.create_pango_layout(Some(&fmt_stat(hovered.value, stat)));
+        let value_text = widget.create_pango_layout(Some(&fmt_stat(hovered.value, hovered.stat)));
 
         let throttling_text = throttling
             .iter()
@@ -286,14 +285,17 @@ impl Plot {
 
         snapshot.translate(&gtk::graphene::Point::new(x as f32, y as f32));
 
-        let outline =
+        let bounds =
             gtk::graphene::Rect::new(0.0, 0.0, outline_width as f32, outline_height as f32);
+        let outline = gsk::RoundedRect::from_rect(bounds, 6.0);
 
-        snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(outline, 6.0));
+        snapshot.push_rounded_clip(&outline);
 
         let bg_color = colors.background.with_alpha(0.9).to_gdk();
-        snapshot.append_color(&bg_color, &outline);
+        snapshot.append_color(&bg_color, &bounds);
         snapshot.pop();
+
+        snapshot.append_border(&outline, &[1.0; 4], &[colors.accent.to_gdk(); 4]);
 
         snapshot.translate(&gtk::graphene::Point::new(
             HOVERED_TEXT_MARGIN as f32,
@@ -331,9 +333,9 @@ impl Default for Plot {
 }
 
 #[derive(Clone, Copy)]
-pub struct HoveredPoint {
+pub struct HoveredPoint<'a> {
     timestamp: Timestamp,
-    series: usize,
+    stat: &'a StatType,
     value: f64,
     plot_point: Point,
 }

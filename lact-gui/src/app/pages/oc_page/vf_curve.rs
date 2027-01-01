@@ -635,10 +635,9 @@ impl VfCurveEditor {
             self.selected_range_end.set(None);
         }
 
-        let selected_voltage_range = self.get_selected_voltage_range();
         let active_voltage = self.stats.borrow().voltage.gpu;
 
-        if let Some((selected_start, selected_end)) = selected_voltage_range {
+        if let Some((selected_start, selected_end)) = self.get_selected_voltage_range() {
             let x_values = [selected_start, selected_end];
             chart
                 .draw_series(AreaSeries::new(

@@ -10,7 +10,7 @@ use itertools::Itertools;
 use jiff::Timestamp;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use vello_gpu::kurbo::{
-    Affine, BezPath, Cap, Circle, PathEl, Point, Rect, Shape as _, Stroke, flatten,
+    Affine, BezPath, Cap, Circle, Join, PathEl, Point, Rect, Shape as _, Stroke, flatten,
 };
 use wgpu::{Extent3d, hal, wgc::api::Vulkan};
 
@@ -33,7 +33,7 @@ pub struct RenderParams<'a> {
     pub colors: PlotColorScheme,
     pub series: &'a [(&'a StatType, StatSeriesRef<'a>)],
     pub throttling: &'a [ThrottlingSection],
-    pub hovered_point: Option<HoveredPoint>,
+    pub hovered_point: Option<HoveredPoint<'a>>,
 }
 
 impl super::Plot {
@@ -275,12 +275,15 @@ impl super::Plot {
 
         ctx.set_transform(Affine::scale(params.scale));
 
+        // Fixed point in time, makes the grid and dashes move together with the data.
+        // Dashes still shift a bit when a sloped part of the line gets trimmed
+        let origin_x = layout.x_coord(Timestamp::UNIX_EPOCH);
+
         // Grid
         ctx.set_paint(params.colors.accent.with_alpha(0.22));
 
         let column_width = width / GRID_COLUMNS as f64;
-        // Makes the grid move together with the data
-        let grid_offset = absolute_x(layout, layout.x_range.0) % column_width;
+        let grid_offset = -origin_x % column_width;
 
         for column in 1..=GRID_COLUMNS {
             let x = (column as f64 * column_width - grid_offset).round();
@@ -360,21 +363,19 @@ impl super::Plot {
                 ));
             }
 
-            let mut stroke = Stroke::new(LINE_WIDTH);
+            // Stroking straight lines is much faster than stroking curves
+            let mut lines = BezPath::new();
+            flatten(&path, 0.25 / params.scale, |el| lines.push(el));
+
+            let mut stroke = Stroke::new(LINE_WIDTH).with_join(Join::Bevel);
 
             if let Some(dashes) = series_dashes(i) {
-                // Keeps the dashes in place when old points are removed from the start of the path
-                let dash_offset = data.first().map_or(0.0, |(x, _)| absolute_x(layout, *x))
+                let dash_offset = points.first().map_or(0.0, |point| point.x - origin_x)
                     % dashes.iter().sum::<f64>();
 
                 stroke = stroke.with_caps(Cap::Butt).with_dashes(dash_offset, dashes);
-
-                // Dashing straight lines is much faster than dashing curves
-                let mut lines = BezPath::new();
-                flatten(&path, 0.1, |el| lines.push(el));
-                path = lines;
             } else if let [first, .., last] = points[..] {
-                let mut area = path.clone();
+                let mut area = lines.clone();
                 area.line_to((last.x, height));
                 area.line_to((first.x, height));
                 area.close_path();
@@ -385,7 +386,7 @@ impl super::Plot {
 
             ctx.set_paint(params.colors.accent);
             ctx.set_stroke(stroke);
-            ctx.stroke_path(&path);
+            ctx.stroke_path(&lines);
         }
 
         // Selected point
@@ -398,11 +399,6 @@ impl super::Plot {
 
         Ok(())
     }
-}
-
-/// Position on an endless time axis, which doesn't depend on the currently visible range
-fn absolute_x(layout: &PlotLayout, time: Timestamp) -> f64 {
-    time.as_duration().as_secs_f64() / layout.x_delta.as_secs_f64() * layout.width
 }
 
 unsafe fn memory_to_wgpu_texture(

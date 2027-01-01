@@ -51,14 +51,9 @@ impl Default for Plot {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct LegendLabel {
     pub text: Arc<str>,
-    pub swatch: LegendSwatch,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LegendSwatch {
     pub color: AlphaColor<Srgb>,
     pub dashes: Option<&'static [f64]>,
 }

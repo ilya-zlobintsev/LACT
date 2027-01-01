@@ -18,41 +18,33 @@ pub struct PlotColorScheme {
 }
 
 impl PlotColorScheme {
-    const fn light(accent: AlphaColor<Srgb>) -> Self {
-        Self {
-            background: rgba_color(255, 255, 255, 1.0),
-            text: rgba_color(0, 0, 0, 0.8),
-            border: rgba_color(0, 0, 0, 0.15),
-            border_secondary: rgba_color(0, 0, 0, 0.15),
-            throttling: rgba_color(0, 0, 0, 0.5),
-            error: rgba_color(192, 28, 40, 1.0),
-            warning: rgba_color(156, 110, 3, 1.0),
-            accent,
-        }
-    }
-
-    const fn dark(accent: AlphaColor<Srgb>) -> Self {
-        Self {
-            background: rgba_color(29, 29, 32, 1.0),
-            text: rgba_color(255, 255, 255, 1.0),
-            border: rgba_color(255, 255, 255, 0.35),
-            border_secondary: rgba_color(255, 255, 255, 0.15),
-            throttling: rgba_color(255, 255, 255, 0.5),
-            error: rgba_color(255, 123, 99, 1.0),
-            warning: rgba_color(248, 228, 92, 1.0),
-            accent,
-        }
-    }
-
     /// The accent is taken from the widget color, so the widget needs the `accent` style class
     pub fn current(widget: &impl IsA<gtk::Widget>) -> Self {
         let color = widget.color();
         let accent = AlphaColor::new([color.red(), color.green(), color.blue(), color.alpha()]);
 
         if adw::StyleManager::default().is_dark() {
-            Self::dark(accent)
+            Self {
+                background: rgba_color(29, 29, 32, 1.0),
+                text: rgba_color(255, 255, 255, 1.0),
+                border: rgba_color(255, 255, 255, 0.35),
+                border_secondary: rgba_color(255, 255, 255, 0.15),
+                throttling: rgba_color(255, 255, 255, 0.5),
+                error: rgba_color(255, 123, 99, 1.0),
+                warning: rgba_color(248, 228, 92, 1.0),
+                accent,
+            }
         } else {
-            Self::light(accent)
+            Self {
+                background: rgba_color(255, 255, 255, 1.0),
+                text: rgba_color(0, 0, 0, 0.8),
+                border: rgba_color(0, 0, 0, 0.15),
+                border_secondary: rgba_color(0, 0, 0, 0.15),
+                throttling: rgba_color(0, 0, 0, 0.5),
+                error: rgba_color(192, 28, 40, 1.0),
+                warning: rgba_color(156, 110, 3, 1.0),
+                accent,
+            }
         }
     }
 }

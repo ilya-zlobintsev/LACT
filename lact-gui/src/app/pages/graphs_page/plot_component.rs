@@ -11,7 +11,7 @@ use crate::app::{
 };
 use crate::{
     I18N,
-    app::pages::graphs_page::plot::{LegendLabel, LegendSwatch, series_dashes, y_limits},
+    app::pages::graphs_page::plot::{LegendLabel, series_dashes, y_limits},
 };
 use gtk::{
     gdk,
@@ -31,7 +31,10 @@ use relm4::{
     factory::positions::GridPosition,
     prelude::{DynamicIndex, FactoryVecDeque},
 };
-use std::sync::{Arc, RwLock};
+use std::{
+    sync::{Arc, RwLock},
+    time::Duration,
+};
 
 pub struct PlotComponent {
     stats: FactoryVecDeque<StatTypeRow>,
@@ -283,10 +286,8 @@ impl PlotComponent {
 
                 Some(LegendLabel {
                     text: fmt_stat(value, stat).into(),
-                    swatch: LegendSwatch {
-                        color: colors.accent,
-                        dashes: series_dashes(i),
-                    },
+                    color: colors.accent,
+                    dashes: series_dashes(i),
                 })
             })
             .collect::<Vec<LegendLabel>>();
@@ -300,10 +301,8 @@ impl PlotComponent {
 
             labels.push(LegendLabel {
                 text,
-                swatch: LegendSwatch {
-                    color: colors.throttling,
-                    dashes: None,
-                },
+                color: colors.throttling,
+                dashes: None,
             })
         }
 
@@ -316,7 +315,7 @@ impl PlotComponent {
         for (i, label) in labels.into_iter().enumerate() {
             if i >= legend.len() {
                 legend.push_back(label);
-            } else if !legend[i].matches(&label) {
+            } else if *legend[i].label.borrow() != label {
                 legend.send(i, LegendEntryMsg::SetLabel(label));
             }
         }
@@ -325,10 +324,13 @@ impl PlotComponent {
     fn top_values(&self) -> String {
         let data = self.data.read().unwrap();
 
-        y_limits(&data.get_series(&self.selected_stats()).collect_vec())
-            .into_iter()
-            .map(|(unit, limit)| format!("{limit}{unit}"))
-            .join(" / ")
+        y_limits(
+            &data.get_series(&self.selected_stats()).collect_vec(),
+            Duration::from_secs(self.time_period.value() as u64),
+        )
+        .into_iter()
+        .map(|(unit, limit)| format!("{limit}{unit}"))
+        .join(" / ")
     }
 
     fn get_cursor(&self) -> Option<gdk::Cursor> {

@@ -1,19 +1,12 @@
 use gtk::prelude::{
     BoxExt as _, DrawingAreaExt as _, DrawingAreaExtManual as _, OrientableExt as _, WidgetExt as _,
 };
-use std::{cell::Cell, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc};
 
-use crate::app::pages::graphs_page::plot::{ColorExt as _, LegendLabel, LegendSwatch};
+use crate::app::pages::graphs_page::plot::{ColorExt as _, LegendLabel};
 
 pub struct LegendEntry {
-    text: Arc<str>,
-    swatch: Rc<Cell<LegendSwatch>>,
-}
-
-impl LegendEntry {
-    pub fn matches(&self, label: &LegendLabel) -> bool {
-        self.text == label.text && self.swatch.get() == label.swatch
-    }
+    pub label: Rc<RefCell<LegendLabel>>,
 }
 
 #[derive(Debug)]
@@ -40,26 +33,24 @@ impl relm4::factory::FactoryComponent for LegendEntry {
                 set_content_height: 10,
                 set_valign: gtk::Align::Center,
 
-                set_draw_func[style = self.swatch.clone()] => move |_, cr, width, height| {
-                    let LegendSwatch { color, dashes } = style.get();
+                set_draw_func[label = self.label.clone()] => move |_, cr, width, height| {
+                    let label = label.borrow();
                     let (width, height) = (f64::from(width), f64::from(height));
-                    cr.set_source(color.to_cairo_pattern()).unwrap();
+                    cr.set_source(label.color.to_cairo_pattern()).unwrap();
 
-                    if let Some(dashes) = dashes {
-                        cr.set_dash(dashes, 0.0);
-                        cr.move_to(0.0, height / 2.0);
-                        cr.line_to(width, height / 2.0);
-                        cr.stroke().ok();
-                    } else {
-                        cr.rectangle(0.0, 0.0, width, height);
-                        cr.fill().ok();
+                    match label.dashes {
+                        Some(dashes) => cr.set_dash(dashes, 0.0),
+                        None => cr.set_line_width(height),
                     }
+                    cr.move_to(0.0, height / 2.0);
+                    cr.line_to(width, height / 2.0);
+                    cr.stroke().ok();
                 },
             },
 
             #[name = "text"]
             gtk::Label {
-                set_text: &self.text,
+                set_text: &self.label.borrow().text,
                 set_ellipsize: gtk::pango::EllipsizeMode::End,
                 add_css_class: "caption",
             },
@@ -72,8 +63,7 @@ impl relm4::factory::FactoryComponent for LegendEntry {
         _sender: relm4::FactorySender<Self>,
     ) -> Self {
         Self {
-            text: label.text,
-            swatch: Rc::new(Cell::new(label.swatch)),
+            label: Rc::new(RefCell::new(label)),
         }
     }
 
@@ -85,14 +75,9 @@ impl relm4::factory::FactoryComponent for LegendEntry {
     ) {
         match msg {
             LegendEntryMsg::SetLabel(label) => {
-                if label.swatch != self.swatch.get() {
-                    self.swatch.set(label.swatch);
-                    widgets.swatch.queue_draw();
-                }
-                if label.text != self.text {
-                    widgets.text.set_text(&label.text);
-                    self.text = label.text;
-                }
+                widgets.text.set_text(&label.text);
+                self.label.replace(label);
+                widgets.swatch.queue_draw();
             }
         }
     }

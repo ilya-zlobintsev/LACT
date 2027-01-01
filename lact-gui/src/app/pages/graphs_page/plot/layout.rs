@@ -1,4 +1,4 @@
-use itertools::Itertools as _;
+use indexmap::IndexMap;
 use jiff::{SignedDuration, Timestamp};
 use std::time::Duration;
 use vello_gpu::kurbo::Point;
@@ -15,7 +15,7 @@ pub struct PlotLayout {
     pub x_range: (Timestamp, Timestamp),
     pub x_delta: SignedDuration,
 
-    y_limits: Vec<(&'static str, f64)>,
+    y_limits: IndexMap<&'static str, f64>,
 }
 
 impl PlotLayout {
@@ -24,21 +24,14 @@ impl PlotLayout {
         series: &[(&StatType, StatSeriesRef<'_>)],
         time_range: Duration,
     ) -> Self {
-        let x_end = series
-            .iter()
-            .flat_map(|(_, points)| points.iter())
-            .map(|(x, _)| *x)
-            .max()
-            .unwrap_or_else(Timestamp::now);
-
-        let x_range = (x_end - time_range, x_end);
+        let x_range = x_range(series, time_range);
 
         Self {
             width: width as f64,
             height: height as f64,
             x_range,
             x_delta: x_range.1 - x_range.0,
-            y_limits: y_limits(series),
+            y_limits: y_limits(series, time_range),
         }
     }
 
@@ -47,33 +40,49 @@ impl PlotLayout {
     }
 
     pub fn plot_coord(&self, stat: &StatType, x: Timestamp, y: f64) -> Point {
-        let y_limit = self
-            .y_limits
-            .iter()
-            .find(|(unit, _)| *unit == stat.suffix())
-            .map_or(MIN_Y_LIMIT, |(_, limit)| *limit);
-
-        Point::new(self.x_coord(x), self.height - y / y_limit * self.height)
+        Point::new(
+            self.x_coord(x),
+            self.height - y / self.y_limits[stat.suffix()] * self.height,
+        )
     }
 }
 
-/// Top value of the plot for each unit, as every unit is scaled separately
-pub fn y_limits(series: &[(&StatType, StatSeriesRef<'_>)]) -> Vec<(&'static str, f64)> {
-    series
+fn x_range(
+    series: &[(&StatType, StatSeriesRef<'_>)],
+    time_range: Duration,
+) -> (Timestamp, Timestamp) {
+    let x_end = series
         .iter()
-        .map(|(stat, _)| stat.suffix())
-        .unique()
-        .map(|unit| {
-            let max = series
-                .iter()
-                .filter(|(stat, _)| stat.suffix() == unit)
-                .flat_map(|(_, points)| points.iter())
-                .map(|(_, y)| *y)
-                .fold(0.0, f64::max);
+        .flat_map(|(_, points)| points.iter())
+        .map(|(x, _)| *x)
+        .max()
+        .unwrap_or_else(Timestamp::now);
 
-            (unit, y_limit(max, unit))
-        })
-        .collect()
+    (x_end - time_range, x_end)
+}
+
+/// Top value of the plot for each unit, as every unit is scaled separately
+pub fn y_limits(
+    series: &[(&StatType, StatSeriesRef<'_>)],
+    time_range: Duration,
+) -> IndexMap<&'static str, f64> {
+    let (x_start, _) = x_range(series, time_range);
+    let mut limits = IndexMap::new();
+
+    for (stat, points) in series {
+        let max = limits.entry(stat.suffix()).or_insert(0.0);
+        *max = points
+            .iter()
+            .filter(|(x, _)| *x >= x_start)
+            .map(|(_, y)| *y)
+            .fold(*max, f64::max);
+    }
+
+    for (unit, max) in &mut limits {
+        *max = y_limit(*max, unit);
+    }
+
+    limits
 }
 
 fn y_limit(max: f64, unit: &str) -> f64 {

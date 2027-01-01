@@ -284,7 +284,6 @@ version-mismatch-description =
     Version mismatch between GUI and Daemon ({$gui_version}-{$gui_commit} vs {$daemon_version}-{$daemon_commit})!
     If you have updated LACT, you need to restart the service.
 
-
 display-title = Display {$identifier}
 display-manufacturer = Manufacturer
 display-product-code = Product Code
