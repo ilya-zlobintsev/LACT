@@ -22,10 +22,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - name: Prepare pkger cache
+        run: |
+          mkdir -p ~/.cache
+          find pkg/images -exec touch -d @0 {} +
+
       - name: Docker Cache
         uses: AndreKurait/docker-cache@7a3887908bdb97935395833df69b060cfcca0f7f # 0.7.0
         with:
-          key: docker-${{ matrix.target-os }}-${{ hashFiles('pkg/images/') }}
+          key: docker-${{ matrix.target-os }}-${{ matrix.recipe }}-${{ hashFiles('pkg/images/') }}
+
+      - name: pkger state
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/.pkger.state
+          key: docker-${{ matrix.target-os }}-${{ matrix.recipe }}-${{ hashFiles('pkg/images/') }}
 
       - name: Import gpg key
         run: |
