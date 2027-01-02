@@ -31,26 +31,18 @@ pub struct GameModeConnector {
 
 impl GameModeConnector {
     pub fn new(process_list: &ProfileProcessMap) -> Option<Self> {
-        let mut base_args: Vec<OsString> = vec![];
+        let mut prefix: Vec<OsString> = Vec::new();
         let program_name = if *IS_FLATBOX {
-            base_args.extend_from_slice(&[
-                "--target".into(),
-                "1".into(),
-                "--all".into(),
-                "--".into(),
-                "sudo".into(),
-            ]);
+            prefix.extend(["--target", "1", "--all", "--", "setpriv"].map(OsString::from));
             "nsenter"
         } else {
-            "sudo"
+            "setpriv"
         };
 
         let mut args_sets = BTreeMap::new();
 
         for (pid, info) in process_list {
             if info.name.as_ref() == PROCESS_NAME {
-                let mut base_args = base_args.clone();
-
                 let pid = PID::from(*pid);
                 let process_path = PathBuf::from(pid);
                 let metadata = process_path
@@ -79,9 +71,13 @@ impl GameModeConnector {
 
                 info!("connecting to gamemode with '{dbus_addr_env}'");
 
+                let mut base_args = prefix.clone();
                 base_args.extend_from_slice(&[
-                    "-u".into(),
-                    format!("#{gamemode_uid}").into(),
+                    format!("--reuid={gamemode_uid}").into(),
+                    format!("--regid={}", metadata.gid()).into(),
+                    "--clear-groups".into(),
+                    "--".into(),
+                    "env".into(),
                     dbus_addr_env.into(),
                     "busctl".into(),
                     "--user".into(),
