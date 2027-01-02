@@ -10,6 +10,11 @@
     margin: 4px 8px 8px 8px;
 }
 
+.plot {
+    border: 1px solid;
+    border-radius: 8px;
+}
+
 .page-detach-button {
     -gtk-icon-size: 12px;
     min-width: 26px;

@@ -163,7 +163,6 @@ profile-hook-note = Hinweis: Diese Befehle werden als root durch den LACT Daemon
 mebibyte = MiB
 reconnecting-to-daemon = Verbindung zum Dienst verloren, verbinde neu...
 daemon-connection-lost = Verbindung verloren
-plot-show-detailed-info = Genaue Informationen anzeigen
 workgroup-size = Arbeitsgruppengröße
 temperature-sensor = Temperatursensor
 vram-usage = VRAM Nutzung:

@@ -170,7 +170,6 @@ export-csv = Извези као CSV
 edit-graph-sensors = Уреди сензоре графика
 reconnecting-to-daemon = Веза са позадинацем је изгубљена, поново се повезујем...
 daemon-connection-lost = Веза је изгубљена
-plot-show-detailed-info = Прикажи детаљне информације
 settings-profile = Профил подешавања
 auto-switch-profiles = Самостално пребаци
 add-profile = Додај нови профил

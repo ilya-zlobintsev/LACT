@@ -171,7 +171,6 @@ export-csv = Exportar como CSV
 edit-graph-sensors = Editar Sensores de Gráfico
 reconnecting-to-daemon = Conexión de daemon perdida, reconectando…
 daemon-connection-lost = Conexión Perdida
-plot-show-detailed-info = Mostrar informe detallado
 settings-profile = Perfil de Ajustes
 auto-switch-profiles = Conmutar automáticamente
 add-profile = Agregar perfil

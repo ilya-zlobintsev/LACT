@@ -1,5 +1,5 @@
 use crate::app::pages::graphs_page::{
-    plot::{imp::HoveredPoint, layout::PlotLayout},
+    plot::{PlotColorScheme, imp::HoveredPoint, layout::PlotLayout, series_dashes},
     plots_bin::{FOURCC_FORMAT, PlotContext, VK_FORMAT},
     stat::{StatSeriesRef, StatType, ThrottlingSection},
 };
@@ -7,9 +7,16 @@ use anyhow::{Context, anyhow};
 use ash::{ext::image_drm_format_modifier, khr::external_memory_fd, vk};
 use gtk::gdk;
 use itertools::Itertools;
+use jiff::Timestamp;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use vello_gpu::kurbo::{Affine, BezPath, Circle, PathEl, Point, Rect, Shape as _, Stroke};
+use vello_gpu::kurbo::{
+    Affine, BezPath, Cap, Circle, Join, PathEl, Point, Rect, Shape as _, Stroke, flatten,
+};
 use wgpu::{Extent3d, hal, wgc::api::Vulkan};
+
+const LINE_WIDTH: f64 = 1.5;
+const GRID_COLUMNS: u32 = 8;
+const GRID_ROWS: u32 = 5;
 
 pub struct RenderBuffer {
     texture: wgpu::Texture,
@@ -23,10 +30,10 @@ pub struct RenderBuffer {
 
 pub struct RenderParams<'a> {
     pub scale: f64,
+    pub colors: PlotColorScheme,
     pub series: &'a [(&'a StatType, StatSeriesRef<'a>)],
     pub throttling: &'a [ThrottlingSection],
-    pub cursor: Option<Point>,
-    pub hovered_point: Option<HoveredPoint>,
+    pub hovered_point: Option<HoveredPoint<'a>>,
 }
 
 impl super::Plot {
@@ -36,8 +43,8 @@ impl super::Plot {
         layout: &PlotLayout,
         params: RenderParams<'_>,
     ) -> anyhow::Result<gdk::Texture> {
-        let width = (layout.plot_width * params.scale).round() as u32;
-        let height = (layout.plot_height * params.scale).round() as u32;
+        let width = (layout.width * params.scale).round() as u32;
+        let height = (layout.height * params.scale).round() as u32;
 
         let mut scene = self.scene.borrow_mut();
 
@@ -265,71 +272,54 @@ impl super::Plot {
     ) -> anyhow::Result<()> {
         let width = width as f64 / params.scale;
         let height = height as f64 / params.scale;
-        let colors = self.colors.borrow();
 
         ctx.set_transform(Affine::scale(params.scale));
 
+        // Fixed point in time, makes the grid and dashes move together with the data.
+        // Dashes still shift a bit when a sloped part of the line gets trimmed
+        let origin_x = layout.x_coord(Timestamp::UNIX_EPOCH);
+
         // Grid
+        ctx.set_paint(params.colors.accent.with_alpha(0.22));
 
-        ctx.set_paint(colors.border_secondary);
+        let column_width = width / GRID_COLUMNS as f64;
+        let grid_offset = -origin_x % column_width;
 
-        for (x_label, _) in &layout.x_labels {
-            let x = layout.plot_coord(*x_label, 0.0).x;
-            ctx.fill_rect(&Rect::new(x - 1.0, 0.0, x + 1.0, height));
+        for column in 1..=GRID_COLUMNS {
+            let x = (column as f64 * column_width - grid_offset).round();
+            ctx.fill_rect(&Rect::new(x, 0.0, x + 1.0, height));
         }
 
-        for (y_label, _) in &layout.y_labels {
-            let y = layout.plot_coord(layout.x_range.0, *y_label).y;
-            ctx.fill_rect(&Rect::new(0.0, y - 1.0, width, y + 1.0));
+        for row in 1..GRID_ROWS {
+            let y = (height * row as f64 / GRID_ROWS as f64).round();
+            ctx.fill_rect(&Rect::new(0.0, y, width, y + 1.0));
         }
 
-        // Hover cross
-        if let Some(cursor) = params.cursor {
-            ctx.set_paint(colors.accent_bg);
+        // Hover line
+        if let Some(point) = params.hovered_point {
+            ctx.set_paint(params.colors.accent.with_alpha(0.6));
 
-            ctx.set_stroke(Stroke::new(2.0).with_dashes(0.0, [8.0, 4.0]));
-
-            ctx.set_paint(colors.border_secondary.with_alpha(0.25));
-
-            let mut dotted_paths = BezPath::with_capacity(20);
-
-            let selected = match params.hovered_point {
-                Some(point) => point.plot_point,
-                None => cursor,
-            };
-
-            dotted_paths.push(PathEl::MoveTo(Point::new(selected.x, 0.0)));
-            dotted_paths.push(PathEl::LineTo(Point::new(selected.x, layout.plot_height)));
-
-            dotted_paths.push(PathEl::MoveTo(Point::new(0.0, selected.y)));
-            dotted_paths.push(PathEl::LineTo(Point::new(layout.plot_width, selected.y)));
-
-            ctx.stroke_path(&dotted_paths);
+            let x = point.plot_point.x;
+            ctx.fill_rect(&Rect::new(x - 0.5, 0.0, x + 0.5, height));
         }
 
         // Throttling
-        ctx.set_paint(colors.throttling.with_alpha(0.25));
+        ctx.set_paint(params.colors.throttling.with_alpha(0.12));
 
         for section in params.throttling {
-            let start_x = layout.plot_coord(section.start, 0.0).x;
-            let end_x = section
-                .end
-                .map(|end| layout.plot_coord(end, 0.0).x)
-                .unwrap_or(layout.plot_width);
+            let start_x = layout.x_coord(section.start);
+            let end_x = section.end.map(|end| layout.x_coord(end)).unwrap_or(width);
 
-            ctx.fill_rect(&Rect::new(start_x, 0.0, end_x, layout.plot_height));
+            ctx.fill_rect(&Rect::new(start_x, 0.0, end_x, height));
         }
 
         // Main series
-        for (i, (_stat_type, data)) in params.series.iter().enumerate() {
-            ctx.set_paint(colors.data_color(i));
-            ctx.set_stroke(Stroke::new(2.0));
-
+        for (i, (stat, data)) in params.series.iter().enumerate() {
             let mut path = BezPath::with_capacity(data.len());
 
             let points = data
                 .iter()
-                .map(|(x, y)| layout.plot_coord(*x, *y))
+                .map(|(x, y)| layout.plot_coord(stat, *x, *y))
                 .collect_vec();
 
             if let Some(point) = points.first() {
@@ -373,26 +363,35 @@ impl super::Plot {
                 ));
             }
 
-            ctx.stroke_path(&path);
+            // Stroking straight lines is much faster than stroking curves
+            let mut lines = BezPath::new();
+            flatten(&path, 0.25 / params.scale, |el| lines.push(el));
+
+            let mut stroke = Stroke::new(LINE_WIDTH).with_join(Join::Bevel);
+
+            if let Some(dashes) = series_dashes(i) {
+                let dash_offset = points.first().map_or(0.0, |point| point.x - origin_x)
+                    % dashes.iter().sum::<f64>();
+
+                stroke = stroke.with_caps(Cap::Butt).with_dashes(dash_offset, dashes);
+            } else if let [first, .., last] = points[..] {
+                let mut area = lines.clone();
+                area.line_to((last.x, height));
+                area.line_to((first.x, height));
+                area.close_path();
+
+                ctx.set_paint(params.colors.accent.with_alpha(0.35));
+                ctx.fill_path(&area);
+            }
+
+            ctx.set_paint(params.colors.accent);
+            ctx.set_stroke(stroke);
+            ctx.stroke_path(&lines);
         }
-
-        let axis_thickness = 3.0;
-        ctx.set_paint(colors.border);
-
-        // X axis
-        ctx.fill_rect(&Rect::new(0.0, height - axis_thickness, width, height));
-
-        // Y axis
-        ctx.fill_rect(&Rect::new(
-            0.0,
-            0.0,
-            axis_thickness,
-            height - axis_thickness,
-        ));
 
         // Selected point
         if let Some(point) = params.hovered_point {
-            ctx.set_paint(colors.data_color(point.series));
+            ctx.set_paint(params.colors.accent);
 
             let circle = Circle::new(point.plot_point, 5.0);
             ctx.fill_path(&circle.to_path(0.1));

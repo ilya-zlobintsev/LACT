@@ -157,7 +157,6 @@ export-csv = 导出为 CSV
 edit-graph-sensors = 编辑图表传感器
 reconnecting-to-daemon = 后台服务连接丢失，正在尝试重新连接...
 daemon-connection-lost = 连接丢失
-plot-show-detailed-info = 显示详细信息
 settings-profile = 设置配置文件
 auto-switch-profiles = 自动切换
 add-profile = 添加新配置文件

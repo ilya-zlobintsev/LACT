@@ -154,7 +154,6 @@ export-csv = Exportálás CSV-ként
 edit-graph-sensors = Grafikonérzékelők szerkesztése
 reconnecting-to-daemon = A démon kapcsolata megszakadt, újracsatlakozás…
 daemon-connection-lost = A kapcsolat megszakadt
-plot-show-detailed-info = Részletes információk megjelenítése
 settings-profile = Beállításprofil
 auto-switch-profiles = Váltás automatikusan
 add-profile = Új profil hozzáadása

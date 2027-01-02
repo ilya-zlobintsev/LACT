@@ -255,7 +255,6 @@ service-autostart-disable = Inaktivera även automatisk start
 version-mismatch-description =
     Versionerna av GUI och demon stämmer inte överens ({ $gui_version }-{ $gui_commit } mot { $daemon_version }-{ $daemon_commit })!
     Om du har uppdaterat LACT behöver du starta om tjänsten.
-plot-show-detailed-info = Visa detaljerad information
 display-title = Bildskärm { $identifier }
 display-manufacturer = Tillverkare
 display-product-code = Produktkod

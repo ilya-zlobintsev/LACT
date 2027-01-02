@@ -215,7 +215,6 @@ service-autostart-disable = Otomatik başlatmayı da devre dışı bırak
 version-mismatch-description =
     GUI ve daemon sürümleri eşleşmiyor ({ $gui_version }-{ $gui_commit } ile { $daemon_version }-{ $daemon_commit })!
     LACT'yi güncellediyseniz hizmeti yeniden başlatmanız gerekir.
-plot-show-detailed-info = Ayrıntılı Bilgiyi Göster
 display-title = Ekran { $identifier }
 display-manufacturer = Üretici
 display-product-code = Ürün Kodu

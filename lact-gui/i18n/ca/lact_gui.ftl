@@ -141,7 +141,6 @@ export-csv = Exporta com a CSV
 edit-graph-sensors = Edita els sensors del gràfic
 reconnecting-to-daemon = S'ha perdut la connexió amb el servei, s'està tornant a connectar...
 daemon-connection-lost = Connexió perduda
-plot-show-detailed-info = Mostra informació detallada
 settings-profile = Perfil de configuració
 auto-switch-profiles = Canvia automàticament
 add-profile = Afegeix un perfil nou

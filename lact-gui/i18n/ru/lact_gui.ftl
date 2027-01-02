@@ -168,7 +168,6 @@ reset-all-config = Сбросить все настройки
 stats-update-interval = Период обновления (мс)
 reconnecting-to-daemon = Потеряно соединение со службой, переподключение…
 daemon-connection-lost = Соединение потеряно
-plot-show-detailed-info = Показать подробную информацию
 temperature-sensor = Датчик температуры
 spindown-delay = Задержка снижения оборотов (мс)
 speed-change-threshold = Порог изменения скорости (°C)

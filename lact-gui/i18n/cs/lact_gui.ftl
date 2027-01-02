@@ -131,7 +131,6 @@ export-csv = Exportovat jako CSV
 edit-graph-sensors = Upravit senzory grafu
 reconnecting-to-daemon = Spojení s procesem služby ztraceno – znovupřipojování…
 daemon-connection-lost = Spojení ztraceno
-plot-show-detailed-info = Zobrazit podrobné informace
 settings-profile = Profil nastavení
 auto-switch-profiles = Přepínat automaticky
 add-profile = Přidat nový profil

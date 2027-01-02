@@ -43,7 +43,6 @@ zbus = { workspace = true }
 plotters = { version = "0.3.7", default-features = false, features = [
     "area_series",
     "line_series",
-    "full_palette",
     "point_series",
 ] }
 plotters-cairo = "0.9.0"

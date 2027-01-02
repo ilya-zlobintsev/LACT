@@ -252,7 +252,6 @@ service-autostart-disable = 同時也請停用自動啟動功能
 version-mismatch-description =
     GUI 與常駐程式版本不符（{ $gui_version }-{ $gui_commit } 對比 { $daemon_version }-{ $daemon_commit }）！
     若您已更新 LACT，則需重新啟動服務。
-plot-show-detailed-info = 顯示詳細資訊
 display-title = 顯示器 { $identifier }
 display-manufacturer = 製造商
 display-product-code = 產品編號
