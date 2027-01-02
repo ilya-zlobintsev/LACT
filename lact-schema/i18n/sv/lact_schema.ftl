@@ -17,6 +17,6 @@ l1-cache-per-cu = L1-cache (per CU)
 l2-cache = L2-cache
 l3-cache = L3-cache
 rebar = Resizable BAR
-cpu-vram = VRAM tillgängligt för processorn
+cpu-vram = CPU-åtkomligt VRAM
 enabled = Aktiverad
 disabled = Inaktiverad
