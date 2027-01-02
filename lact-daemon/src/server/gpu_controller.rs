@@ -21,6 +21,7 @@ use tokio::join;
 pub const VENDOR_NVIDIA: &str = "10DE";
 
 use crate::config::Config;
+use crate::server::gpu_defaults::RecordedDefaults;
 use crate::server::handler::INTEL_DRM;
 use crate::server::opencl::get_opencl_info;
 use crate::server::vulkan::get_vulkan_info;
@@ -254,6 +255,7 @@ pub(crate) fn build_controller_info(
 pub(crate) fn init_controller(
     common: CommonControllerInfo,
     config: &Config,
+    recorded_defaults: &mut RecordedDefaults,
 ) -> anyhow::Result<Box<dyn GpuController>> {
     static INIT_MUTEX: Mutex<()> = Mutex::new(());
 
@@ -320,7 +322,7 @@ pub(crate) fn init_controller(
         },
         "i915" | "xe" => {
             if let Some(drm) = INTEL_DRM.as_ref() {
-                match IntelGpuController::new(common.clone(), drm) {
+                match IntelGpuController::new(common.clone(), drm, recorded_defaults) {
                     Ok(controller) => return Ok(Box::new(controller)),
                     Err(err) => error!("could not initialize Intel controller: {err:#}"),
                 }
@@ -335,7 +337,12 @@ pub(crate) fn init_controller(
         #[cfg(feature = "nvidia")]
         "nvidia" if !cfg!(test) => {
             if let Some(nvml) = nvml.clone() {
-                match NvidiaGpuController::new(common.clone(), nvml, nvapi.clone()) {
+                match NvidiaGpuController::new(
+                    common.clone(),
+                    nvml,
+                    nvapi.clone(),
+                    recorded_defaults,
+                ) {
                     Ok(controller) => {
                         return Ok(Box::new(controller));
                     }

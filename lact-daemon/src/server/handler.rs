@@ -15,6 +15,7 @@ use crate::{
     server::{
         ClientContext,
         gpu_controller::{build_controller_info, init_controller},
+        gpu_defaults::{self, RecordedDefaults},
         profiles,
         system::DAEMON_VERSION,
     },
@@ -101,6 +102,7 @@ type ProfileHoldSnapshot = Rc<RefCell<Option<(Option<Rc<str>>, bool)>>>;
 pub struct Handler {
     pub config: Rc<RwLock<Config>>,
     gpu_controllers: Rc<RwLock<BTreeMap<String, DynGpuController>>>,
+    recorded_defaults: Rc<RefCell<RecordedDefaults>>,
     confirm_config_tx: Rc<RefCell<Option<oneshot::Sender<ConfirmCommand>>>>,
     pub config_last_saved: Rc<Cell<Instant>>,
     profile_watcher_tx: Rc<RefCell<Option<mpsc::Sender<ProfileWatcherCommand>>>>,
@@ -122,7 +124,14 @@ impl<'a> Handler {
         let base_path = drm_base_path();
         let pci_db = read_pci_db();
 
-        Self::with_base_path(&base_path, config, &pci_db, polkit_wrapper).await
+        Self::with_base_path(
+            &base_path,
+            config,
+            &pci_db,
+            polkit_wrapper,
+            gpu_defaults::default_path(),
+        )
+        .await
     }
 
     pub(crate) async fn with_base_path(
@@ -130,14 +139,17 @@ impl<'a> Handler {
         mut config: Config,
         pci_db: &Database,
         polkit_proxy: Option<PolkitWrapper>,
+        defaults_path: Option<PathBuf>,
     ) -> anyhow::Result<Self> {
         let mut controllers = BTreeMap::new();
+        let mut recorded_defaults = RecordedDefaults::load(defaults_path);
 
         // Sometimes LACT starts too early in the boot process, before the sysfs is initialized.
         // For such scenarios there is a retry logic when no GPUs were found,
         // or if some of the PCI devices don't have a drm entry yet.
         for i in 1..=CONTROLLERS_LOAD_RETRY_ATTEMPTS {
-            controllers = load_controllers(base_path, pci_db, &[], &config)?;
+            controllers =
+                load_controllers(base_path, pci_db, &[], &config, &mut recorded_defaults)?;
 
             let mut should_retry = false;
 
@@ -197,6 +209,7 @@ impl<'a> Handler {
 
         let handler = Self {
             gpu_controllers: Rc::new(RwLock::new(controllers)),
+            recorded_defaults: Rc::new(RefCell::new(recorded_defaults)),
             config: Rc::new(RwLock::new(config)),
             confirm_config_tx: Rc::new(RefCell::new(None)),
             config_last_saved: Rc::new(Cell::new(Instant::now())),
@@ -253,7 +266,14 @@ impl<'a> Handler {
 
         let base_path = drm_base_path();
         let pci_db = read_pci_db();
-        match load_controllers(&base_path, &pci_db, &detached_ids, &config) {
+        let result = load_controllers(
+            &base_path,
+            &pci_db,
+            &detached_ids,
+            &config,
+            &mut self.recorded_defaults.borrow_mut(),
+        );
+        match result {
             Ok(new_controllers) => {
                 info!(
                     "GPU list reloaded with {} devices, reapplying configuration",
@@ -1446,6 +1466,7 @@ fn load_controllers(
     pci_db: &Database,
     detached_ids: &[String],
     config: &Config,
+    recorded_defaults: &mut RecordedDefaults,
 ) -> anyhow::Result<BTreeMap<String, DynGpuController>> {
     let mut controllers = BTreeMap::new();
 
@@ -1480,7 +1501,7 @@ fn load_controllers(
                 continue;
             }
 
-            match init_controller(info, config) {
+            match init_controller(info, config, recorded_defaults) {
                 Ok(controller) => {
                     let info = controller.controller_info();
 

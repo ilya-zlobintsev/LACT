@@ -6,6 +6,7 @@ use self::drm::DrmProvider;
 use self::drm::mock::MockDrmProvider;
 use self::drm::{i915::I915DrmProvider, xe::XeDrmProvider};
 use super::{CommonControllerInfo, GpuController};
+use crate::server::gpu_defaults::{GpuDefaults, RecordedDefaults};
 use crate::{
     bindings::intel::IntelDrm,
     server::gpu_controller::common::fdinfo::{self, DrmUtilMap},
@@ -72,7 +73,11 @@ pub struct IntelGpuController {
 }
 
 impl IntelGpuController {
-    pub fn new(common: CommonControllerInfo, drm: &'static IntelDrm) -> anyhow::Result<Self> {
+    pub fn new(
+        common: CommonControllerInfo,
+        drm: &'static IntelDrm,
+        recorded_defaults: &mut RecordedDefaults,
+    ) -> anyhow::Result<Self> {
         let driver_type = match common.driver.as_str() {
             "xe" => DriverType::Xe,
             "i915" => DriverType::I915,
@@ -150,8 +155,19 @@ impl IntelGpuController {
             initial_power_cap: None,
         };
 
-        let stats = controller.get_stats(None);
-        controller.initial_power_cap = stats.power.cap_current.filter(|cap| *cap != 0.0);
+        controller.initial_power_cap = recorded_defaults
+            .get_or_record(&controller.common.build_id(), || {
+                controller
+                    .get_stats(None)
+                    .power
+                    .cap_current
+                    .filter(|cap| *cap != 0.0)
+                    .map(|power_cap| GpuDefaults {
+                        power_cap: Some(power_cap),
+                        ..Default::default()
+                    })
+            })
+            .and_then(|defaults| defaults.power_cap);
 
         Ok(controller)
     }

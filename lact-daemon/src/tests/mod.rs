@@ -38,7 +38,7 @@ async fn snapshot_everything() {
             );
 
             let handler =
-                Handler::with_base_path(&device_dir.path(), Config::default(), &pci_db, None)
+                Handler::with_base_path(&device_dir.path(), Config::default(), &pci_db, None, None)
                     .await
                     .unwrap();
 
@@ -97,6 +97,7 @@ async fn apply_settings() {
                         Config::default(),
                         &pci_db,
                         None,
+                        None,
                     )
                     .await
                     .unwrap();
@@ -132,4 +133,73 @@ async fn apply_settings() {
             }
         }
     }
+}
+
+#[tokio::test(flavor = "local")]
+#[cfg_attr(miri, ignore)]
+async fn restore_defaults_after_dirty_restart() {
+    init_tracing();
+
+    let pci_db = read_pci_db();
+    let mock_fs_dir = tempdir().unwrap();
+    let defaults_dir = tempdir().unwrap();
+    let defaults_path = defaults_dir.path().join("lactd-defaults.json");
+
+    let mount = fuser::spawn_mount(
+        MockSysfs::new(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/snapshots/intel/b580"),
+        ),
+        mock_fs_dir.path(),
+        &fuser::Config::default(),
+    )
+    .expect("Could not mount mock fs");
+
+    let handler = Handler::with_base_path(
+        mock_fs_dir.path(),
+        Config::default(),
+        &pci_db,
+        None,
+        Some(defaults_path.clone()),
+    )
+    .await
+    .unwrap();
+    let gpu_id = handler.list_devices().await[0].id.clone();
+
+    handler.config.write().await.gpus_mut().unwrap().insert(
+        gpu_id.clone(),
+        GpuConfig {
+            power_cap: Some(200.0),
+            ..Default::default()
+        },
+    );
+    handler.apply_current_config().await.unwrap();
+
+    let power = handler.get_gpu_stats(&gpu_id).await.unwrap().power;
+    assert_eq!(power.cap_current, Some(200.0));
+    assert_eq!(power.cap_default, Some(190.0));
+    drop(handler);
+
+    let mut config = Config::default();
+    config
+        .gpus_mut()
+        .unwrap()
+        .insert(gpu_id.clone(), GpuConfig::default());
+
+    let handler = Handler::with_base_path(
+        mock_fs_dir.path(),
+        config,
+        &pci_db,
+        None,
+        Some(defaults_path),
+    )
+    .await
+    .unwrap();
+    let power = handler.get_gpu_stats(&gpu_id).await.unwrap().power;
+    assert_eq!(power.cap_default, Some(190.0));
+    assert_eq!(power.cap_current, Some(190.0));
+    drop(handler);
+
+    mount.umount_and_join().unwrap();
+    mock_fs_dir.close().unwrap();
+    defaults_dir.close().unwrap();
 }
