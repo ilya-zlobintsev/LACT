@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: ['master']
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   SCCACHE_GHA_ENABLED: "true"
@@ -48,14 +55,12 @@ jobs:
   check-audit:
     runs-on: ubuntu-24.04
     if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    env:
+      RUSTC_WRAPPER: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/setup-environment
-      - name: Install cargo-audit from crates.io
-        uses: baptiste0928/cargo-install@v3
-        with:
-          crate: cargo-audit
-          version: 'latest'
+      - name: Install cargo-audit
+        uses: rustsec/actions/cargo-audit-install@1d0b89e904527e962e0423d2add11ea2208817bc # main
       - name: Run cargo audit
         run: cargo audit
 
@@ -65,11 +70,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/setup-environment
-      - name: Install cargo-llvm-cov from crates.io
-        uses: baptiste0928/cargo-install@v3
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@81b89d44df846439960c6ad4e5581e1a72ab5ba7 # v2.91.16
         with:
-          crate: cargo-llvm-cov
-          version: '0.6.18'
+          tool: cargo-llvm-cov@0.6.18
 
       - name: Generate coverage report
         run: |
@@ -93,13 +97,8 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
     - uses: ./.github/actions/setup-environment
     - name: Install Nightly Rust toolchain
-      uses: actions-rs/toolchain@v1
-      with:
-        profile: minimal
-        # Miri requires nightly Rust
-        toolchain: nightly-2026-10-23
-        override: true
-        components: miri
+      # Miri requires nightly Rust
+      run: rustup toolchain install nightly-2026-10-23 --profile minimal --component miri
 
     - name: Setup Miri
       run: cargo +nightly-2026-10-23 miri setup
@@ -120,12 +119,7 @@ jobs:
         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         - uses: ./.github/actions/setup-environment
         - name: Install Nightly Rust toolchain
-          uses: actions-rs/toolchain@v1
-          with:
-            profile: minimal
-            toolchain: nightly-2026-10-23
-            override: true
-            components: rust-src
+          run: rustup toolchain install nightly-2026-10-23 --profile minimal --component rust-src
 
         - name: Run tests with ${{ matrix.sanitizer }}
           run: |
